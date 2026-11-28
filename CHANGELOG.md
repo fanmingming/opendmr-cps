@@ -1,7 +1,14 @@
 # Changelog / 版本记录
 
-## Unreleased
+## 0.13.1 (2026-11-28)
 
+- Debug page: "Save the log" reads the radio's debug log (needs OpenDMR 0.10.2: the lines the firmware writes where
+  something fails), saves it as a text file to attach to an issue and shows the last lines
+  ([OpenDMR #225](https://github.com/va3bpf/OpenDMR/pull/225)).
+  调试页：「保存日志」读出电台的调试日志（需要 OpenDMR 0.10.2：固件在出错的地方写下的记录），存成文本文件附到 issue 里，并显示最后几行。
+- Languages page: the font area goes on to 0x68C000 (OpenDMR 0.10.2), room for the new cjk.bin (3.75 MB, with the
+  24 px names of dual watch). An older firmware refuses the writes past its end: update the firmware first.
+  界面语言页：字库区延到 0x68C000（OpenDMR 0.10.2），放得下新的 cjk.bin（3.75 MB，带双守用的 24 号字）。旧固件写不进去，请先升级固件。
 - Radio settings: Dual Watch on / off (Radio group), and the settings page scrolls inside its panel.
   电台设置：双守开关（电台组）；设置页在面板内滚动。
 - Toolbar: below 900 px it no longer overflows: the buttons split into two rows at the group division, always visible.

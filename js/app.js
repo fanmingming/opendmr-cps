@@ -2066,6 +2066,8 @@ const RX_LOG_FILE = 'ODRXLOG1';
 const RX_LOG_HEADER = 16;
 const RX_LOG_STATES = ['rxLogOff', 'rxLogRecording', 'rxLogPaused', 'rxLogClearing', 'rxLogForeign', 'rxLogError'];
 let rxLog = null;      // the last status
+let debugLogText = null; // the debug log read last ('' empty), null: not read
+let debugLogNone = false; // the firmware has none
 let rxLogBusy = false;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2233,12 +2235,63 @@ async function rxLogExport() {
     render();
 }
 
+// The radio's debug log (OpenDMR debug_log.h: lines where something failed), read and saved as a text file to
+// attach to an issue
+async function debugLogSave() {
+    if (!online() || rxLogBusy) {
+        return;
+    }
+    rxLogBusy = true;
+    status(t('debugLogReading'));
+    render();
+    try {
+        const text = await link.debugLog(progress);
+        debugLogNone = (text === null);
+        debugLogText = text;
+        if (text === null) {
+            status(t('debugLogNone'));
+            return;
+        }
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const firmware = radio ? (radio.git + ' ' + radio.build) : '?';
+        const head = `OpenDMR debug log, read ${now.toISOString()}, firmware ${firmware}, CPS ${VERSION}\n`;
+        const name = `${codeplug.general.callsign || 'radio'}-debuglog-${now.getFullYear()}${pad(now.getMonth() + 1)}` +
+            `${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
+        const a = el('a', {href: URL.createObjectURL(new Blob([head, text], {type: 'text/plain'})), download: name});
+        a.click();
+        URL.revokeObjectURL(a.href);
+        status(t('debugLogSaved').replace('{name}', name));
+    } catch (e) {
+        console.warn('debug log', e);
+        status(t('error'));
+    } finally {
+        rxLogBusy = false;
+        progress(0, 0);
+        render();
+    }
+}
+
+function debugLogCard(off) {
+    const lines = (debugLogText || '').trimEnd().split('\n').filter((x) => x);
+    return el('div', {class: 'card form-card'},
+        el('h3', {class: 'card-title'}, t('debugLog')),
+        el('p', {class: 'muted'}, t('debugLogIntro')),
+        el('div', {class: 'id-sources'},
+            el('button', {class: 'primary', disabled: off, onclick: debugLogSave}, icon('download'), t('debugLogSave'))),
+        debugLogNone ? el('p', {class: 'id-warn'}, t('debugLogNone')) : null,
+        (debugLogText !== null && !debugLogNone) ? (lines.length
+            ? el('pre', {class: 'debug-log'}, lines.slice(-30).join('\n'))
+            : el('p', {class: 'muted'}, t('debugLogEmpty'))) : null);
+}
+
 function viewDebug(main) {
     const connected = !!online();
     const st = rxLog;
     const off = !connected || rxLogBusy;
     main.append(pageHead(t('debug')),
         el('div', {class: 'general-cards'},
+            debugLogCard(off),
             el('div', {class: 'card form-card'},
                 el('h3', {class: 'card-title'}, t('rxLog')),
                 el('p', {class: 'muted'}, t('rxLogIntro')),

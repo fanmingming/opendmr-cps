@@ -371,6 +371,8 @@ table.grid td.name { font-weight: 550; max-width: 220px; overflow: hidden; text-
 .na-text { color: var(--faint); font-size: 12.5px; }
 
 /* ---- general ---- */
+.debug-log { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; white-space: pre-wrap;
+  word-break: break-all; max-height: 320px; overflow: auto; margin: 0; }
 .general-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
 .card-title { margin: 0 0 14px; font-size: 14px; }
 dl.info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }

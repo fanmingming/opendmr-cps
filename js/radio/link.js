@@ -1,7 +1,8 @@
 // The programming cable link to an OpenDMR radio (OpenDMR src/services/cable_link.c), over Web Serial (Chrome, Edge).
 //   'R' area(1) address(4 BE) length(2 BE)   -> 'R' length(2 BE) data, or '-'. Area 1: the data flash window,
 //                                               9: the radio info, 10: raw addresses of the language slots and font
-//                                               files (OpenDMR 0.8.0, docs/i18n.en.md)
+//                                               files (OpenDMR 0.8.0, docs/i18n.en.md), 11: raw addresses of the
+//                                               debug area (OpenDMR debug_log.h, read only)
 //   'X' 1 sector(3 BE)                       -> 'X' 1: the sector into the radio's buffer; with 0x800000 a raw
 //                                               sector of the language area (its 'X' 2 addresses raw too)
 //   'X' 2 address(4 BE) length(2 BE) data    -> 'X' 2: bytes into it
@@ -46,6 +47,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const AREA_FLASH = 1;
 const AREA_RADIO_INFO = 9;
 const AREA_LANGUAGES = 10;
+const AREA_DEBUG = 11;
+// The debug area (OpenDMR src/services/debug_log.h): a ring of sectors, each with a 16-byte head ("ODLG", its number
+// u32 LE, 'T' text or 'C' capture); the text sectors hold lines of text up to the first 0xFF
+const DEBUG_BASE = 0x68C000;
+const DEBUG_SECTORS = 80;
+const DEBUG_HEAD = 16;
 const RAW_SECTOR = 0x800000;
 const RAW_CRC = 0x80000000;
 
@@ -548,6 +555,42 @@ export class RadioLink {
         }
         await this.reopen(BAUD);
         await sleep(QUIET_BACK_MS);
+    }
+
+    // The debug log's text, oldest first ('' when empty); null: a firmware without it (area 11 refused)
+    async debugLog(progress = () => {}) {
+        const texts = [];
+        for (let s = 0; s < DEBUG_SECTORS; s++) {
+            let head;
+            try {
+                head = await this.read(AREA_DEBUG, DEBUG_BASE + (s * SECTOR), DEBUG_HEAD);
+            } catch (e) {
+                if (e.message === 'refused' && s === 0) {
+                    return null;
+                }
+                throw e;
+            }
+            if (String.fromCharCode(...head.subarray(0, 4)) === 'ODLG' && head[8] === 0x54) {
+                texts.push({number: new DataView(head.buffer, head.byteOffset + 4, 4).getUint32(0, true), s});
+            }
+            progress(s + 1, DEBUG_SECTORS + texts.length);
+        }
+        texts.sort((a, b) => a.number - b.number);
+        const decoder = new TextDecoder();
+        let text = '';
+        for (let i = 0; i < texts.length; i++) {
+            const at = DEBUG_BASE + (texts[i].s * SECTOR) + DEBUG_HEAD;
+            const parts = [];
+            for (let o = 0; o < SECTOR - DEBUG_HEAD; o += 1024) {
+                parts.push(await this.read(AREA_DEBUG, at + o, Math.min(1024, SECTOR - DEBUG_HEAD - o)));
+            }
+            const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+            parts.reduce((o, p) => (bytes.set(p, o), o + p.length), 0);
+            const end = bytes.indexOf(0xFF);
+            text += decoder.decode(end >= 0 ? bytes.subarray(0, end) : bytes);
+            progress(DEBUG_SECTORS + i + 1, DEBUG_SECTORS + texts.length);
+        }
+        return text;
     }
 
     // The receive log (OpenDMR rx_log.h, 'D' 'L'): op 's' status, 'e' on/off, 'p' pause/resume, 'c' clear

@@ -612,6 +612,17 @@ const TEXTS = {
     off: ['关', 'Off', 'Desactivado'],
     on: ['开', 'On', 'Activado'],
     debug: ['调试', 'Debug', 'Depuración'],
+    debugLog: ['调试日志', 'Debug log', 'Registro de depuración'],
+    debugLogIntro: [
+        '电台在出错的地方（比如设置没保存成功）把一行说明写进 flash，关机也不丢，新的覆盖旧的。遇到问题时点「保存日志」，把保存的文本文件附到 issue 里发给开发者。',
+        'Where something fails (a setting that could not be saved, for example) the radio writes a line about it into its flash, kept through power offs, the newest over the oldest. When you report a problem, save the log and attach the text file to the issue.',
+        'Cuando algo falla (por ejemplo, un ajuste que no se pudo guardar) la radio escribe una línea en su flash, que se conserva al apagarla; lo nuevo reemplaza a lo antiguo. Al informar de un problema, guarde el registro y adjunte el archivo de texto a la incidencia.'],
+    debugLogSave: ['保存日志', 'Save the log', 'Guardar el registro'],
+    debugLogReading: ['正在读取调试日志…', 'Reading the debug log…', 'Leyendo el registro de depuración…'],
+    debugLogSaved: ['已保存 {name}', 'Saved {name}', 'Guardado {name}'],
+    debugLogEmpty: ['日志是空的', 'The log is empty', 'El registro está vacío'],
+    debugLogNone: ['这个固件没有调试日志（需要更新的固件）', 'This firmware has no debug log (a newer one is needed)',
+        'Este firmware no tiene registro de depuración (se necesita uno más reciente)'],
     rxLog: ['接收记录', 'Receive log', 'Registro de recepción'],
     rxLogIntro: [
         '电台把收到的每个 DMR 时隙（原始数据、同步、色码、错误位）和解码器对每一帧的处理记在 flash 里，循环保留最近约 8 分钟有信号的时间。听到断音、丢字时，导出记录发给开发者，就能看出是空中没收到、被过滤掉，还是解码器的问题。',
