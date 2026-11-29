@@ -113,16 +113,18 @@ button.icon-only { width: 30px; height: 30px; padding: 0; justify-content: cente
 .group:first-of-type { border-left: none; }
 .topbar-row { display: contents; }
 
-/* Narrow screens: two rows, split at the group division */
+/* Two rows, split at the group division, when one row does not fit (dom.js fitTopbar: the width the texts need
+   depends on the language) */
+.topbar.two-rows { flex-direction: column; align-items: stretch; height: auto; padding: 8px 12px; gap: 0; }
+.two-rows .topbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.two-rows .topbar-main { padding-bottom: 8px; }
+.two-rows .topbar-actions { padding-top: 8px; border-top: 1px solid var(--line); }
+.two-rows .topbar-row .brand { margin-right: auto; min-width: 0; }
+.two-rows .topbar-row .group { padding-left: 0; border-left: 0; flex-wrap: wrap; }
+.two-rows .topbar-actions .group:nth-child(1) { flex: 1 1 auto; }
+.two-rows .topbar-actions .group:nth-child(2) { flex: 0 0 auto; }
+
 @media (max-width: 900px) {
-    .topbar { flex-direction: column; align-items: stretch; height: auto; padding: 8px 12px; gap: 0; }
-    .topbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .topbar-main { padding-bottom: 8px; }
-    .topbar-actions { padding-top: 8px; border-top: 1px solid var(--line); }
-    .topbar-row .brand { margin-right: auto; min-width: 0; }
-    .topbar-row .group { padding-left: 0; border-left: 0; flex-wrap: wrap; }
-    .topbar-actions .group:nth-child(1) { flex: 1 1 auto; }
-    .topbar-actions .group:nth-child(2) { flex: 0 0 auto; }
     .statusbar { height: auto; min-height: 34px; flex-wrap: wrap; padding: 6px 12px; gap: 6px 10px; }
     .statusbar #radioInfo { margin-left: 0; }
 }
@@ -162,7 +164,13 @@ button.icon-only { width: 30px; height: 30px; padding: 0; justify-content: cente
     border-right: 1px solid var(--line);
     background: var(--panel);
     flex: none;
+    overflow-y: auto;
+    scrollbar-color: var(--line-strong) var(--panel);
+    scrollbar-width: thin;
 }
+.sidebar::-webkit-scrollbar { width: 8px; }
+.sidebar::-webkit-scrollbar-track { background: var(--panel); }
+.sidebar::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 4px; }
 .side-label {
     font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
     color: var(--faint); padding: 0 12px 10px;
@@ -170,7 +178,7 @@ button.icon-only { width: 30px; height: 30px; padding: 0; justify-content: cente
 .side-foot { margin-top: auto; padding: 12px; font-size: 11.5px; color: var(--faint); border-top: 1px solid var(--line); }
 .tab {
     --c: var(--accent);
-    height: 44px;
+    min-height: 44px; /* a longer name (Русский) takes two lines */
     border: none;
     background: none;
     border-radius: 10px;
@@ -181,7 +189,12 @@ button.icon-only { width: 30px; height: 30px; padding: 0; justify-content: cente
     gap: 14px;
     font-size: 14.5px;
     font-weight: 500;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.25;
 }
+.tab span[data-i18n] { min-width: 0; }
+.tab .badge { flex: none; white-space: nowrap; }
 .tab[data-tab=channels] { --c: #3b6fd8; }
 .tab[data-tab=zones]    { --c: #149484; }
 .tab[data-tab=contacts] { --c: #7b4fd6; }

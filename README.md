@@ -19,7 +19,7 @@
 - 电台主题：新建自己的配色、给自带主题改色或隐藏，在电台自己的屏幕上预览（OpenDMR 0.6.0 及以后）
 - 界面语言：把 OpenDMR 压缩包里 languages 文件夹的语言（中文、西班牙文……）和需要的字库写进电台（OpenDMR 0.8.0 及以后）
 - 短信：编辑快捷短语，查看、删除、导出收件箱和发件箱（OpenDMR 0.9.0 及以后）
-- 中文 / English / Español 界面，深色模式
+- 中文 / English / Español / Русский 界面（每种语言一个文件，在 `js/lang/`），深色模式
 
 ## 刷写与备份
 
@@ -57,4 +57,4 @@
 - `py release.py`：生成发行用的 `opendmr-cps.html`（代码合成一个文件，压缩到最小）。改完源码后运行。
   需要先安装：`py -m pip install rjsmin rcssmin minify-html zopfli`
 - `py build.py`：生成可读的 `opendmr-cps-debug.html`，用于调试从磁盘直接打开的情况
-- 测试（不用电台，Node 18+）：`node tools/web/tests/test-updater.mjs`、`test-bootloader.mjs`、`test-screen.mjs`
+- 测试（不用电台，Node 18+）：`node tools/web/tests/test-updater.mjs`、`test-bootloader.mjs`、`test-screen.mjs`、`test-i18n.mjs`

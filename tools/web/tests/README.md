@@ -6,6 +6,7 @@ The flasher's protocols, run against simulated radios (Node 18 or later).
 node tools/web/tests/test-updater.mjs     # the update program protocol (js/radio/updater.js)
 node tools/web/tests/test-bootloader.mjs  # the chip bootloader, read, check and restore (js/radio/bootloader.js)
 node tools/web/tests/test-screen.mjs      # the 'T' text frames for the radio's screen (js/radio/screen.js)
+node tools/web/tests/test-i18n.mjs        # the interface languages: keys and placeholders as en.js's (js/lang/)
 ```
 
 The simulated radios are in the test files: `SimRadio` answers the update program's requests (`DUUPD!`, `L`, `J`, `S`,
