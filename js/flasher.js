@@ -227,7 +227,7 @@ export function createFlasher(deps) {
                     lastStep = step;
                     logLine(`${t('flUpdating')} ${done}/${total} (${Math.round((100 * done) / total)} %)`);
                 }
-            }, force);
+            }, force, (baud) => logLine(t('idRetrySlower').replace('{baud}', baud)));
             const seconds = Math.round((Date.now() - started) / 1000);
             say(`${t('flUpdateDone')} (${written} × 4 KB)`, 1, 1);
             logLine(`${t('flUpdateDone')}: ${written} × 4 KB · ${updater.s.baud} baud · ${seconds} s`, 'ok');

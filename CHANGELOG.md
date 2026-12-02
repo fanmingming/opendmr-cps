@@ -1,8 +1,31 @@
 # Changelog / 版本记录
 
-## Unreleased
+## 0.13.2 (2026-12-02)
 
-- Version 13.11: YSF support in this build; the standalone page is rebuilt from these sources.
+Goes with OpenDMR 0.10.4. 配合 OpenDMR 0.10.4。
+
+- P25 trunking on a channel (OpenDMR 0.10.4, [#42](https://github.com/va3bpf/opendmr-cps/pull/42)): the channel
+  editor's P25 section has a **P25 trunking** checkbox: the channel is a trunked system's control channel, which the
+  radio follows and never transmits on (byte 50, bit 0x01). The channel list tags such channels, Channels.csv has a
+  `P25 Trunk` column at the end, and a P25 channel's contact is called its talkgroup / contact.
+  P25 集群跟随按信道设置（OpenDMR 0.10.4）：信道编辑器的 P25 一栏有「P25集群跟随」复选框：这个信道是集群的控制信道，电台跟随它，
+  不在它上面发射（第 50 字节 0x01）。信道列表给这样的信道加标签，Channels.csv 末尾多一列 `P25 Trunk`，P25 信道的联系人改称
+  「通话组 / 联系人」。
+- Review before writing ([#42](https://github.com/va3bpf/opendmr-cps/pull/42), the idea and code from
+  [#40](https://github.com/va3bpf/opendmr-cps/pull/40), mvisions): what the codeplug refers to that is not there (a
+  channel's contact, a zone's channel, a TG list's contact) and frequencies outside the radio's bands are listed
+  before a write; **Write anyway** goes on. A channel that never transmits (Rx only, a P25 control channel) isn't
+  checked for its Tx frequency.
+  写入前检查：码表里引用了不存在的东西（信道的联系人、区域里的信道、TG 列表里的联系人）、频率不在电台频段内时，写入前列出来；
+  「仍然写入」可以继续。不发射的信道（只收、P25 控制信道）不检查发射频率。
+- Flasher update ([#38](https://github.com/va3bpf/opendmr-cps/pull/38), [OpenDMR #267](https://github.com/va3bpf/OpenDMR/issues/267)):
+  a cable that passes the speed test but damages sectors or garbles replies at that speed makes the update go on one
+  speed slower (750000, 375000, 250000, 115200) instead of stopping.
+  刷机页的更新：写频线能通过速度测试、但在那个速度下写坏扇区或弄乱回复时，更新降一档速度继续（750000、375000、250000、115200），
+  不再停下。
+- APRS page ([#39](https://github.com/va3bpf/opendmr-cps/pull/39), [OpenDMR #269](https://github.com/va3bpf/OpenDMR/issues/269)):
+  the beacon frequency's help says what the firmware does with it.
+  APRS 页：信标频率的说明改成固件实际的做法。
 - YSF channels (firmware 0.10.0 and later, opendmr_mode 0xA7): the mode in the channel and VFO editors and in CSV
   (Channel Type `YSF`), with its DG-ID (0 - 99, column `DG-ID`). YSF has no talk group: contact and TG list are not
   shown, and received calls are not filtered by the DG-ID. Stored as the firmware does: a digital channel with

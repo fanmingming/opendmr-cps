@@ -1,8 +1,8 @@
 // The codeplug as CSV files, in the OpenGD77 CPS's format (its File > CSV export: Channels.csv, Zones.csv,
 // Contacts.csv, TG_Lists.csv, APRS.csv; the same headers and values), so its files import here as they are, and a list
 // from another CPS can be edited into them by hand or in a spreadsheet. What OpenDMR has more is in columns added at
-// the end of Channels.csv (NAC, Step, Force DMO, RAN, CAN, DG-ID) and in more Channel Type values (AM, USB, LSB, P25, NXDN,
-// M17, YSF).
+// the end of Channels.csv (NAC, Step, Force DMO, RAN, CAN, DG-ID, P25 Trunk) and in more Channel Type values (AM, USB,
+// LSB, P25, NXDN, M17, YSF).
 // docs/csv.md describes the files.
 //
 // Import: the files given (any of them) are told apart by their header; columns are found by name (any case and
@@ -134,7 +134,7 @@ const CHANNEL_HEADER = ['Channel Number', 'Channel Name', 'Channel Type', 'Rx Fr
     'Bandwidth (kHz)', 'Colour Code', 'Timeslot', 'Contact', 'TG List', 'DMR ID', 'TS1_TA_Tx', 'TS2_TA_Tx ID',
     'RX Tone', 'TX Tone', 'Squelch', 'Power', 'Rx Only', 'Zone Skip', 'All Skip', 'TOT', 'VOX', 'No Beep', 'No Eco',
     'APRS', 'Latitude', 'Longitude', 'Use Location',
-    'NAC', 'Step (kHz)', 'Force DMO', 'RAN', 'CAN', 'DG-ID']; // OpenDMR's
+    'NAC', 'Step (kHz)', 'Force DMO', 'RAN', 'CAN', 'DG-ID', 'P25 Trunk']; // OpenDMR's
 
 function squelchText(sql) {
     if (sql === 0) {
@@ -171,6 +171,7 @@ function channelRow(ch, cp) {
         ch.mode === 'NXDN' ? ch.ran : '',
         ch.mode === 'M17' ? ch.can : '',
         ch.mode === 'YSF' ? ch.dgid : '',
+        ch.mode === 'P25' ? yesNo(ch.p25Trunk) : '',
     ];
 }
 
@@ -649,6 +650,7 @@ export function importCsv(cp, files, {replace = false, newChannel}) {
             ch.can = can === '' ? 0 : number(can, 0, M17_CAN_MAX);
             const dgid = r.cell('DG-ID');
             ch.dgid = dgid === '' ? 0 : number(dgid, 0, YSF_DGID_MAX);
+            ch.p25Trunk = (ch.mode === 'P25') && bool(r.cell('P25 Trunk'));
             imported.push(ch);
         });
         report.counts.channels = imported.length;

@@ -7,6 +7,7 @@ node tools/web/tests/test-updater.mjs     # the update program protocol (js/radi
 node tools/web/tests/test-bootloader.mjs  # the chip bootloader, read, check and restore (js/radio/bootloader.js)
 node tools/web/tests/test-screen.mjs      # the 'T' text frames for the radio's screen (js/radio/screen.js)
 node tools/web/tests/test-i18n.mjs        # the interface languages: keys and placeholders as en.js's (js/lang/)
+node tools/web/tests/test-codeplug-validation.mjs  # the review before a write (js/codeplug/validate.js)
 ```
 
 The simulated radios are in the test files: `SimRadio` answers the update program's requests (`DUUPD!`, `L`, `J`, `S`,

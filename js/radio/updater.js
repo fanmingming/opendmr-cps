@@ -1,7 +1,8 @@
 // Firmware update over the running firmware, as tools/debug/fw_update.py: 'D' 'U' "UPD!" makes the firmware stop and
 // hand its RAM to the update program (tools/debug/updater/updater.bin of the chosen OpenDMR release, assets.js), which
 // this drives to write the program flash's firmware area [0xC000, 0x100000). The bootloader below stays as it is: the upgrade mode
-// (PTT + SK1) still works whatever happens here.
+// (PTT + SK1) still works whatever happens here. Where the cable loses or damages requests at the speed chosen (its short
+// handshake went through), the update goes on slower, down to 115200 (OpenDMR #267).
 //
 //   'H'                          -> "UPD1" (also once at the start)
 //   'C' addr(4)                  -> 'C' crc32(4) of the 4 KB sector at addr
@@ -19,8 +20,12 @@ import {RadioLink, radioBaud} from './link.js';
 
 const UART_CLOCK = 84000000 / 16;   // the radio's UART: baud = UART_CLOCK / divisor
 const FAST_DIVISORS = [7, 14, 21];  // 750000, 375000, 250000 baud
+const BASE_DIVISOR = 46;            // 115200 baud on the PC (the radio: UART_CLOCK / 46), where every cable works
+const SLOWER_DIVISORS = [...FAST_DIVISORS, BASE_DIVISOR]; // the steps down after sectors failed (#267)
 const PROBE_DIVISORS = [7, 14, 16, 21];
 const SWITCH_SETTLE_MS = 50;
+const DROP_MS = 3500;               // quiet before a step down: garbage taken for the start of a request (a 'W'
+                                    // waiting for its 4 KB) is dropped after about 2 s without a byte (BYTE_POLLS)
 const UPDATER_AREA = 0x44400;       // tools/debug/updater/updater.ld
 const SECTOR = 4096;
 const FLASH_BASE = 0xC000;          // the firmware area of the program flash
@@ -36,6 +41,10 @@ const ERRORS = {
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const divisorBaud = (divisor) => (divisor === BASE_DIVISOR) ? 115200 : Math.round(UART_CLOCK / divisor);
+
+// A request lost or damaged on the cable (not a refusal of the radio): asked again at a slower speed
+class LinkError extends Error {}
 
 // An opendmr.bin prepared for writing: the BFUV32 header off, the loader marker checked, the last sector filled
 export function prepareImage(bytes) {
@@ -129,60 +138,122 @@ export class Updater {
             this.s.clear();
             await this.s.write(new Uint8Array([0x48])); // 'H'
             const data = await this.s.until(new TextEncoder().encode('UP'), 700);
-            if (data) {
-                return data;
+            const what = data ? await this.s.after(data, new TextEncoder().encode('UP'), 2, 300) : null;
+            if (what && ((what[0] === 0x44) || (what[0] === 0x4C)) && (what[1] === 0x31)) { // "D1", "L1"
+                return concat(new TextEncoder().encode('UP'), what);
+            }
+            if (baud !== bauds[bauds.length - 1]) {
+                await sleep(DROP_MS); // an 'H' at a wrong speed is garbage there, maybe the start of a request: dropped
             }
         }
         await this.s.setBaud(115200);
         return null;
     }
 
-    // The fastest speed the cable takes, or the one chosen in the toolbar (RadioLink.speed, as fw_update.py --baud);
-    // the radio goes back to the old one if 'H' does not come
+    // The fastest speed the cable takes, or the one chosen in the toolbar (RadioLink.speed, as fw_update.py --baud)
     async speedUp() {
         const chosen = (RadioLink.speed === 'auto') ? null : radioBaud(RadioLink.speed);
         const divisors = chosen ? [Math.round(UART_CLOCK / chosen)] : FAST_DIVISORS;
         for (const divisor of divisors) {
-            const baud = Math.round(UART_CLOCK / divisor);
+            const baud = divisorBaud(divisor);
             if (this.s.baud === baud) {
                 return;
             }
             if (this.s.baud > baud && !chosen) { // auto: already faster (a run cut short)
                 continue;
             }
-            const old = this.s.baud;
-            this.s.clear();
-            const ask = new Uint8Array(3);
-            ask[0] = 0x53; // 'S'
-            new DataView(ask.buffer).setUint16(1, divisor);
-            await this.s.write(ask);
-            if ((await this.s.read(1, 3000))[0] !== 0x53) {
-                throw new Error('bad reply to S');
+            if (await this.trySpeed(divisor)) {
+                return;
             }
-            await sleep(20);
-            await this.s.setBaud(baud);
-            await sleep(SWITCH_SETTLE_MS);
+        }
+    }
+
+    // The radio and the PC at that speed: true; false: both back at the old one ('H' and 'Y' did not come through).
+    // blind: the old speed garbles the radio's replies (a step down): its 'S' not waited for, the new speed tried anyway
+    // ('H' and 'Y' tell whether the radio went there), any reply at the old one taken as the radio there
+    async trySpeed(divisor, blind = false) {
+        const baud = divisorBaud(divisor);
+        const old = this.s.baud;
+        this.s.clear();
+        const ask = new Uint8Array(3);
+        ask[0] = 0x53; // 'S'
+        new DataView(ask.buffer).setUint16(1, divisor);
+        await this.s.write(ask);
+        let reply = null;
+        try {
+            reply = await this.s.read(1, blind ? 500 : 3000);
+        } catch (e) {
+            reply = null;
+        }
+        if ((!reply || reply[0] !== 0x53) && !blind) {
+            throw new LinkError('bad reply to S');
+        }
+        await sleep(20);
+        await this.s.setBaud(baud);
+        await sleep(SWITCH_SETTLE_MS);
+        this.s.clear();
+        await this.s.write(new Uint8Array([0x48])); // 'H'
+        if (await this.s.until(new TextEncoder().encode('UPD1'), 300)) {
+            await this.s.write(new Uint8Array([0x59])); // 'Y'
+            if (await this.s.until(new TextEncoder().encode('Y'), 300)) {
+                return true;
+            }
+        }
+        await this.s.setBaud(old);
+        for (const wait of [500, 2000, 2000]) {
+            await sleep(wait);
             this.s.clear();
-            await this.s.write(new Uint8Array([0x48])); // 'H'
-            if (await this.s.until(new TextEncoder().encode('UPD1'), 300)) {
-                await this.s.write(new Uint8Array([0x59])); // 'Y'
-                if (await this.s.until(new TextEncoder().encode('Y'), 300)) {
-                    return;
+            await this.s.write(new Uint8Array([0x48]));
+            if (blind) {
+                await sleep(300);
+                if (this.s.length) {
+                    return false;
+                }
+            } else if (await this.s.until(new TextEncoder().encode('UPD1'), 300)) {
+                return false;
+            }
+        }
+        throw new LinkError(`lost the radio after trying ${baud} baud`);
+    }
+
+    // A step down after requests failed at this speed (the short 'H' / 'Y' of speedUp() came through, 4 KB do not):
+    // the new speed in baud, null when already at 115200 or the radio is lost
+    async slowDown() {
+        for (const divisor of SLOWER_DIVISORS) {
+            if (divisorBaud(divisor) >= this.s.baud) {
+                continue;
+            }
+            for (let attempt = 0; attempt < 3; attempt++) {
+                await sleep(DROP_MS); // quiet: a request cut short (garbage taken for one) is dropped on the radio's side
+                try {
+                    if (await this.trySpeed(divisor, true)) {
+                        return divisorBaud(divisor);
+                    }
+                } catch (e) {
+                    if (!(e instanceof LinkError)) {
+                        throw e;
+                    }
+                    await sleep(DROP_MS); // not heard at either speed: looked for
+                    if ((await this.probe()) && (this.s.baud <= divisorBaud(divisor))) {
+                        return this.s.baud; // found there or slower (back at the start's 115200)
+                    }
                 }
             }
-            await this.s.setBaud(old);
-            let back = false;
-            for (const wait of [500, 2000, 2000]) {
-                await sleep(wait);
-                this.s.clear();
-                await this.s.write(new Uint8Array([0x48]));
-                if (await this.s.until(new TextEncoder().encode('UPD1'), 300)) {
-                    back = true;
-                    break;
+        }
+        return null;
+    }
+
+    // fn() again at slower speeds while the cable loses or damages its requests; onSlower(baud) at each step
+    async slower(fn, onSlower) {
+        for (;;) {
+            try {
+                return await fn();
+            } catch (e) {
+                const baud = (e instanceof LinkError) ? await this.slowDown() : null;
+                if (baud === null) {
+                    throw e;
                 }
-            }
-            if (!back) {
-                throw new Error(`lost the radio after trying ${baud} baud`);
+                onSlower?.(baud);
             }
         }
     }
@@ -204,7 +275,7 @@ export class Updater {
             }
             await sleep(50);
         }
-        throw new Error(`no answer to C for 0x${address.toString(16)}`);
+        throw new LinkError(`no answer to C for 0x${address.toString(16)}`);
     }
 
     async writeSector(address, data) {
@@ -228,7 +299,11 @@ export class Updater {
                 return;
             }
             if (reply && reply[0] === 0x45) { // 'E'
-                error = (await this.s.read(1, 2000))[0];
+                try {
+                    error = (await this.s.read(1, 2000))[0];
+                } catch (e) {
+                    error = 5;
+                }
                 if (error !== 1 && error !== 5) {
                     throw new Error(`sector 0x${address.toString(16)}: ${ERRORS[error] ?? error}`);
                 }
@@ -239,7 +314,7 @@ export class Updater {
                 return;
             }
         }
-        throw new Error(`sector 0x${address.toString(16)}: ${error ? (ERRORS[error] ?? error) : 'no answer'}`);
+        throw new LinkError(`sector 0x${address.toString(16)}: ${error ? (ERRORS[error] ?? error) : 'no answer'}`);
     }
 
     // The radio's progress bar; a lost reply does not matter
@@ -285,8 +360,9 @@ export class Updater {
         throw new Error('the radio did not come back: power it off and on');
     }
 
-    // The image to the radio: the sectors that differ only. progress(done, total) is called per sector
-    async writeImage(image, progress, force = false) {
+    // The image to the radio: the sectors that differ only. progress(done, total) is called per sector,
+    // onSlower(baud) when the cable failed at a speed and the update goes on slower
+    async writeImage(image, progress, force = false, onSlower = null) {
         const sectors = [];
         for (let i = 0; i < image.length; i += SECTOR) {
             sectors.push([FLASH_BASE + i, image.subarray(i, i + SECTOR)]);
@@ -301,8 +377,14 @@ export class Updater {
         let shown = 0;
         for (let n = 0; n < sectors.length; n++) {
             const [address, data] = sectors[n];
-            if (force || (await this.sectorCrc(address)) !== crc32(data)) {
-                await this.writeSector(address, data);
+            const write = await this.slower(async () => {
+                if (force || (await this.sectorCrc(address)) !== crc32(data)) {
+                    await this.writeSector(address, data);
+                    return true;
+                }
+                return false;
+            }, onSlower);
+            if (write) {
                 written++;
             }
             await this.progress(n + 1, sectors.length);
@@ -313,23 +395,28 @@ export class Updater {
             }
             progress?.(n + 1, sectors.length, written);
         }
-        // checked once more before the restart; a sector spoilt on the way is written again
-        let bad = [];
-        for (const [address, data] of sectors) {
-            if ((await this.sectorCrc(address)) !== crc32(data)) {
-                bad.push([address, data]);
-            }
-        }
-        for (let round = 0; (round < 2) && bad.length; round++) {
-            for (const [address, data] of bad) {
-                await this.writeSector(address, data);
-            }
-            bad = [];
+        // checked once more before the restart; a sector spoilt on the way is written again. A reply garbled on the way
+        // (a CH340 at a fast speed) looks like a sector that differs: such a sector is asked again, and two replies that
+        // don't agree are the link's fault (a step down), not the sector's
+        const different = () => this.slower(async () => {
+            const found = [];
             for (const [address, data] of sectors) {
-                if ((await this.sectorCrc(address)) !== crc32(data)) {
-                    bad.push([address, data]);
+                const crc = await this.sectorCrc(address);
+                if (crc !== crc32(data)) {
+                    if ((await this.sectorCrc(address)) !== crc) {
+                        throw new LinkError(`the CRC replies for 0x${address.toString(16)} differ`);
+                    }
+                    found.push([address, data]);
                 }
             }
+            return found;
+        }, onSlower);
+        let bad = await different();
+        for (let round = 0; (round < 2) && bad.length; round++) {
+            for (const [address, data] of bad) {
+                await this.slower(() => this.writeSector(address, data), onSlower);
+            }
+            bad = await different();
         }
         if (bad.length) {
             throw new Error(`still different: ${bad.map(([a]) => '0x' + a.toString(16)).join(', ')} (the radio ` +

@@ -89,6 +89,7 @@ const TA_TX_TS1_SHIFT = 0;          // flag1 (byte 48): talker alias Tx, 2 bits 
 const TA_TX_TS2_SHIFT = 2;
 export const TA_TX = ['Off', 'APRS', 'Text', 'APRS+Text'];
 const FLAG2_TS2 = 0x40;             // byte 49
+const FLAG3_P25_TRUNK = 0x01;       // byte 50: a P25 control channel (OpenDMR codeplug.h codeplug_channel_p25_trunk())
 const FLAG4_VOX = 0x40;             // byte 51
 const FLAG4_ZONE_SKIP = 0x20;
 const FLAG4_ALL_SKIP = 0x10;
@@ -433,6 +434,7 @@ export class Codeplug {
             aprs: raw[45],
             wide: (raw[51] & FLAG4_25K) !== 0,
             rxOnly: (raw[51] & FLAG4_RX_ONLY) !== 0,
+            p25Trunk: (raw[50] & FLAG3_P25_TRUNK) !== 0, // P25 only: trunk following on it, never transmits
             zoneSkip: (raw[51] & FLAG4_ZONE_SKIP) !== 0,
             allSkip: (raw[51] & FLAG4_ALL_SKIP) !== 0,
             vox: (raw[51] & FLAG4_VOX) !== 0,
@@ -478,6 +480,7 @@ export class Codeplug {
             raw[44] = ch.colourCode & 0x0F;
         }
         raw[49] = (raw[49] & ~FLAG2_TS2) | ((ch.timeslot === 2) ? FLAG2_TS2 : 0);
+        raw[50] = (raw[50] & ~FLAG3_P25_TRUNK) | ((ch.mode === 'P25' && ch.p25Trunk) ? FLAG3_P25_TRUNK : 0);
         setU16(raw, 46, ch.contact);
         raw[43] = ch.rxGroup;
         raw[45] = ch.aprs;
@@ -526,7 +529,7 @@ export class Codeplug {
         return {
             number, name: 'CH' + number, mode: 'FM', rx: 145500000, tx: 145500000, rxTone: '', txTone: '',
             power: 0, tot: 0, colourCode: 1, nac: P25_NAC_DEFAULT, ran: NXDN_RAN_DEFAULT, can: 0, dgid: 0, timeslot: 1, contact: 0, rxGroup: 0, aprs: 0, wide: true,
-            rxOnly: false, zoneSkip: false, allSkip: false, vox: false, squelch: 0, beep: true, eco: true,
+            rxOnly: false, p25Trunk: false, zoneSkip: false, allSkip: false, vox: false, squelch: 0, beep: true, eco: true,
             forceDmo: false, dmrId: 0, step: 12500, taTx1: 0, taTx2: 0, latitude: null, longitude: null,
             useLocation: false, raw: null,
         };

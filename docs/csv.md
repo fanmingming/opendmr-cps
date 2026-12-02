@@ -71,6 +71,7 @@
 | RAN | **OpenDMR**：NXDN 的 RAN，0 - 63，空 = 1（0：接收任意 RAN） |
 | CAN | **OpenDMR**：M17 的信道接入号，0 - 15，空 = 0（发射用；接收不过滤） |
 | DG-ID | **OpenDMR**：YSF 的 DG-ID，0 - 99，空 = 0（发射用；接收不过滤） |
+| P25 Trunk | **OpenDMR**：P25 信道是集群的控制信道（Yes / No，空 = No）：电台跟随它的话音信道分配，不在它上面发射；别的模式留空 |
 
 `Yes / No` 的列也接受 `True / False`、`1 / 0`。
 

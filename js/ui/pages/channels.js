@@ -90,8 +90,9 @@ function channelEditor(ch, opts) {
                     return Number.isNaN(v) ? null : v;
                 }, (v) => v.toString(16).toUpperCase().padStart(3, '0') + (v === P25_NAC_ANY ? ' (' + t('nacAny') + ')' : '')))
                     : field(t('colourCode'), select([...Array(16).keys()].map((i) => [i, i]), ch.colourCode, (v) => set('colourCode')(+v))),
+                p25 ? check(t('p25Trunk'), ch.p25Trunk, set('p25Trunk'), 'helpP25Trunk') : null,
                 !dmr ? null : field(t('timeslot'), select([[1, 'TS1'], [2, 'TS2']], ch.timeslot, (v) => set('timeslot')(+v))),
-                (m17 || ysf) ? null : field(t('contact'), select([[0, t('none')], ...app.codeplug.contacts.map((c) => [c.index, `${c.name} · ${c.id}`])],
+                (m17 || ysf) ? null : field(t(p25 ? 'talkgroup' : 'contact'), select([[0, t('none')], ...app.codeplug.contacts.map((c) => [c.index, `${c.name} · ${c.id}`])],
                     ch.contact, (v) => set('contact')(+v)), {wide: true}),
                 (m17 || ysf) ? null : field(t('rxGroup'), select([[0, t('none')], ...app.codeplug.rxGroups.map((g) => [g.number, g.name])],
                     ch.rxGroup, (v) => set('rxGroup')(+v)), {wide: true}),
@@ -255,6 +256,7 @@ export function viewChannels(main) {
         el('td', {class: 'dim'}, ch.power ? POWER_LEVELS[ch.power - 1] : ''),
         el('td', {},
             ch.rxOnly ? el('span', {class: 'tag'}, t('rxOnly')) : null,
+            (ch.mode === 'P25' && ch.p25Trunk) ? el('span', {class: 'tag'}, t('p25Trunk')) : null,
             (ch.mode === 'FM' && ch.wide) ? el('span', {class: 'tag'}, '25k') : null));
         ch.row = tr;
         return tr;

@@ -76,6 +76,7 @@ The first 28 are the OpenGD77 ones, the last 4 OpenDMR's.
 | RAN | **OpenDMR**: NXDN's RAN, 0 - 63, empty: 1 (0: receive any RAN) |
 | CAN | **OpenDMR**: M17's channel access number, 0 - 15, empty: 0 (transmitted; receive: not filtered) |
 | DG-ID | **OpenDMR**: YSF's DG-ID, 0 - 99, empty: 0 (transmitted; receive: not filtered) |
+| P25 Trunk | **OpenDMR**: the P25 channel is a trunked system's control channel (Yes / No, empty = No): the radio follows its voice channel grants and never transmits on it; empty in other modes |
 
 `Yes / No` columns also take `True / False`, `1 / 0`.
 
