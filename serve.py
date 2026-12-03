@@ -32,6 +32,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.split('?')[0] == '/js/lang/index.js':
             return self.send_text(build.lang_index().encode('utf-8'), 'text/javascript; charset=utf-8')
+        if self.path.split('?')[0] in ('/', '/index.html'):
+            html = build.with_lang_codes((build.ROOT / 'index.html').read_text(encoding='utf-8'))
+            return self.send_text(html.encode('utf-8'), 'text/html; charset=utf-8')
         if self.path.split('?')[0] != '/tle/amsat':
             return super().do_GET()
         try:

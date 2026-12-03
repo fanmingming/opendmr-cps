@@ -318,7 +318,10 @@ export class Codeplug {
             this.languageRead = this.settings.language;
         }
         this.settings.language = this.languageRead;
-        this.customRanges = []; // the custom data bytes store() changed (and the APRS configurations)
+        this.customRanges = []; // fixed-place bytes store() changed, kept until written (quick texts, APRS)
+        // custom data blocks changed, type -> {bytes, what, ifPresent}: placed by type into the radio's own chain when
+        // written, as custom_data.c does (the radio adds blocks of its own, so this image's free place may be taken)
+        this.pendingBlocks = new Map();
         this.aprsConfigs = []; // {index (1 - 8), ...}
         for (let i = 1; i <= APRS_CONFIGS_MAX; i++) {
             const at = L.APRS_CONFIGS + ((i - 1) * APRS_CONFIG_SIZE);
@@ -567,18 +570,23 @@ export class Codeplug {
 
     // A custom data block (custom_data.c find_block): {at: its header, data, length}; type EMPTY: the first free
     // place; null: none, or no "OpenGD77" header
-    findCustomBlock(type) {
-        const img = this.img;
+    findCustomBlock(type, img = this.img, from = L.CUSTOM_DATA + 12) {
         if (new TextDecoder().decode(img.subarray(L.CUSTOM_DATA, L.CUSTOM_DATA + 8)) !== 'OpenGD77') {
             return null;
         }
-        for (let at = L.CUSTOM_DATA + 12; at + 8 <= L.CUSTOM_DATA_END;) {
+        for (let at = from; at + 8 <= L.CUSTOM_DATA_END;) {
             const t = u32(img, at);
             const length = u32(img, at + 4);
-            if (t === type) {
+            if (t === CUSTOM_EMPTY && length === CUSTOM_EMPTY) { // free only when both are: the chain's end
+                return (type === CUSTOM_EMPTY) ? {at, data: at + 8, length} : null;
+            }
+            if (length > L.CUSTOM_DATA_END - at - 8) {
+                return null;
+            }
+            if (t === type && type !== CUSTOM_EMPTY) {
                 return {at, data: at + 8, length};
             }
-            if (length === 0 || length === 0xFFFFFFFF) {
+            if (length === 0) {
                 return null;
             }
             at += 8 + length;
@@ -586,11 +594,23 @@ export class Codeplug {
         return null;
     }
 
+    // The block of that type and length storeCustomBlock() keeps using (past ones of other lengths, which it retires);
+    // null: the block needs a new place
+    reusableBlock(type, length, img = this.img) {
+        let block = this.findCustomBlock(type, img);
+        while (block && block.length !== length) {
+            if (block.length === 0) { // the chain breaks there (custom_data.c stops too)
+                return null;
+            }
+            block = this.findCustomBlock(type, img, block.data + block.length);
+        }
+        return block;
+    }
+
     // Where the custom data's chain of blocks breaks: the header of a block of length 0 (a zero filled area: the CPS
     // and the firmware's custom_data.c can't add a block after it), or one running past the area; -1: a sound chain (or
     // no "OpenGD77" header: started afresh when written). #124
-    customDataDamage() {
-        const img = this.img;
+    customDataDamage(img = this.img) {
         if (new TextDecoder().decode(img.subarray(L.CUSTOM_DATA, L.CUSTOM_DATA + 8)) !== 'OpenGD77') {
             return -1;
         }
@@ -613,39 +633,56 @@ export class Codeplug {
     // after it either
     repairCustomData(at) {
         fill(this.img, at, L.CUSTOM_DATA_END - at, 0xFF);
-        this.customRepair = [at, L.CUSTOM_DATA_END];
     }
 
     // A custom data block written: the same block, or a new one in the first free place (custom_data.c)
-    storeCustomBlock(type, bytes, what) {
-        const img = this.img;
+    // In this image (and kept for the next write) or, from applyCustomBlocks(), in the radio's
+    storeCustomBlock(type, bytes, what, img = this.img) {
         if (new TextDecoder().decode(img.subarray(L.CUSTOM_DATA, L.CUSTOM_DATA + 8)) !== 'OpenGD77') {
             // no codeplug written yet: the header, and the blocks from an empty area
             img.set(new TextEncoder().encode('OpenGD77'), L.CUSTOM_DATA);
             setU32(img, L.CUSTOM_DATA + 8, 1);
             fill(img, L.CUSTOM_DATA + 12, 8, 0xFF);
-            this.customRanges.push([L.CUSTOM_DATA, L.CUSTOM_DATA + 12]);
         }
-        let block = this.findCustomBlock(type);
-        if (block && block.length !== bytes.length) {
+        let block = this.findCustomBlock(type, img);
+        while (block && block.length !== bytes.length) {
             // another length (another version's block): retired in place, so the blocks after it stay where they are
-            // (resized there, it ran over them); the new one goes into the first free place
+            // (resized there, it ran over them); then a later one of this length (a write cut short), or a new one
             setU32(img, block.at, CUSTOM_RETIRED);
-            this.customRanges.push([block.at, block.at + 4]);
-            block = null;
+            block = this.findCustomBlock(type, img);
         }
         if (!block) {
-            block = this.findCustomBlock(CUSTOM_EMPTY);
+            block = this.findCustomBlock(CUSTOM_EMPTY, img);
             if (!block || (block.data + bytes.length + 8 > L.CUSTOM_DATA_END)) {
                 throw new Error(`no room for the ${what} in the custom data`);
             }
             setU32(img, block.at, type);
             setU32(img, block.at + 4, bytes.length);
             fill(img, block.data + bytes.length, 8, 0xFF); // the next free place: the chain's end
-            this.customRanges.push([block.data + bytes.length, block.data + bytes.length + 8]);
         }
         img.set(bytes, block.data);
-        this.customRanges.push([block.at, block.data + bytes.length]);
+        if (img === this.img) {
+            this.pendingBlocks.set(type, {bytes: Uint8Array.from(bytes), what});
+        }
+    }
+
+    // The blocks changed here, into image: the radio's custom data as it is now. CustomDataDamaged (image unchanged)
+    // when its chain is broken where a block needs a new place, unless that break is at clearAt (the user agreed)
+    applyCustomBlocks(image, clearAt = -1) {
+        const pending = [...this.pendingBlocks].filter(([type, {ifPresent}]) => !ifPresent || this.findCustomBlock(type, image));
+        const bad = this.customDataDamage(image);
+        if (bad >= 0) {
+            if (!pending.some(([type, {bytes}]) => !this.reusableBlock(type, bytes.length, image))) {
+                // every block keeps its place: nothing goes after the break
+            } else if (bad === clearAt) {
+                fill(image, bad, L.CUSTOM_DATA_END - bad, 0xFF);
+            } else {
+                throw new CustomDataDamaged(bad);
+            }
+        }
+        for (const [type, {bytes, what}] of pending) {
+            this.storeCustomBlock(type, bytes, what, image);
+        }
     }
 
     storeSatellites() {
@@ -688,11 +725,10 @@ export class Codeplug {
     // custom data's chain is broken: repairCustomData() with the user's consent, then store() again
     store() {
         const img = this.img;
-        const bad = this.customRepair ? -1 : this.customDataDamage();
-        if (bad >= 0 && this.pendingCustomBlocks().some(({type, length}) => this.findCustomBlock(type)?.length !== length)) {
+        const bad = this.customDataDamage();
+        if (bad >= 0 && this.pendingCustomBlocks().some(({type, length}) => !this.reusableBlock(type, length))) {
             throw new CustomDataDamaged(bad);
         }
-        this.customRanges = this.customRepair ? [this.customRepair] : [];
         if (this.satellitesDirty) {
             this.storeSatellites();
         }
@@ -725,10 +761,13 @@ export class Codeplug {
             block[0] = 1;
             block.set(new TextEncoder().encode(this.settings.language).subarray(0, 7), 4);
             this.storeCustomBlock(LANGUAGE_BLOCK_TYPE, block, 'interface language');
-            if (this.findCustomBlock(OLD_LANGUAGE_BLOCK_TYPE)) { // as the radio does: older CPS see the same
-                const n = OLD_LANGUAGES.indexOf(this.settings.language);
-                this.storeCustomBlock(OLD_LANGUAGE_BLOCK_TYPE, new Uint8Array([1, n < 0 ? 0 : n]), 'interface language');
+            // the old block as the radio does, where it has one: older CPS see the same
+            const n = OLD_LANGUAGES.indexOf(this.settings.language);
+            const old = new Uint8Array([1, n < 0 ? 0 : n]);
+            if (this.findCustomBlock(OLD_LANGUAGE_BLOCK_TYPE)) {
+                this.storeCustomBlock(OLD_LANGUAGE_BLOCK_TYPE, old, 'interface language');
             }
+            this.pendingBlocks.set(OLD_LANGUAGE_BLOCK_TYPE, {bytes: old, what: 'interface language', ifPresent: true});
             this.languageRead = this.settings.language;
             this.settings.languageDirty = false;
         }

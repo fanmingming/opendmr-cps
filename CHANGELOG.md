@@ -1,5 +1,23 @@
 # Changelog / 版本记录
 
+## 0.13.3 (2026-12-03)
+
+Fixes for 0.13.2; goes with OpenDMR 0.10.4. 0.13.2 的修复，配合 OpenDMR 0.10.4。
+
+- Radio settings ([#47](https://github.com/va3bpf/opendmr-cps/pull/47), [#45](https://github.com/va3bpf/opendmr-cps/issues/45),
+  thanks Jamyn): the page shows its settings again; in 0.13.2 it showed only the group buttons once radio settings
+  were read or opened ("groupName is not defined").
+  电台设置：页面重新显示设置项；0.13.2 读取电台或打开带电台设置的文件后，只剩分组按钮（「groupName is not defined」）。
+- Write radio ([#46](https://github.com/va3bpf/opendmr-cps/pull/46), thanks Jamyn): changed custom data blocks (NXDN
+  ID, language, themes, satellites, scan lockouts, boot image) go into the radio's own chain by type, so a block the
+  radio added after the read (a side key assignment, the FM radio's list) is kept instead of overwritten. An edit
+  saved to a file before Write radio, or left by a failed write, is still written.
+  写入电台：改过的自定义数据块（NXDN ID、语言、主题、卫星、扫描屏蔽、开机画面）按类型放进电台自己的数据链，读取之后电台新加的块
+  （侧键设置、收音机列表）保留，不再被覆盖。写入前先保存了文件，或上次写入失败，改动仍然会写入。
+- The page declares the language it shows from the start ([#48](https://github.com/va3bpf/opendmr-cps/pull/48),
+  thanks Jamyn): Chrome no longer offers to translate it from Chinese.
+  页面一开始就声明显示的语言：Chrome 不再提示「从中文翻译」。
+
 ## 0.13.2 (2026-12-02)
 
 Goes with OpenDMR 0.10.4. 配合 OpenDMR 0.10.4。

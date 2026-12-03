@@ -1,7 +1,23 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
     <meta charset="utf-8">
+    <script>
+        // The page's language from the start, chosen as js/i18n.js firstLanguage() does: browsers offer to translate
+        // from the language a page declares before the code that sets it has run
+        ((codes) => {
+            let saved = null;
+            try {
+                saved = localStorage.getItem('lang');
+            } catch (e) {
+                // private window
+            }
+            const wants = navigator.languages?.length ? navigator.languages : [navigator.language ?? 'en'];
+            const find = (w) => codes.find((c) => c.toLowerCase() === w) ?? codes.find((c) => c.toLowerCase() === w.split('-')[0]);
+            document.documentElement.lang = (codes.includes(saved) ? saved : null) ??
+                wants.map((w) => find(w.toLowerCase())).find((c) => c) ?? 'en';
+        })([/* the codes of js/lang/ */]);
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>OpenDMR CPS</title>
     <link rel="stylesheet" href="css/app.css">

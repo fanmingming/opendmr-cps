@@ -256,10 +256,28 @@ export async function writeRadio() {
         if (app.codeplug.settings.dtmfDirty) { // the DTMF timing: else as the radio has it
             ranges.push([L.DTMF_DURATIONS, L.DTMF_DURATIONS + DTMF_DURATIONS_SIZE]);
         }
-        ranges.push(...app.codeplug.customRanges); // the satellites, when changed
+        const cp = app.codeplug;
+        ranges.push(...cp.customRanges); // the quick texts, the APRS configurations, when changed
         for (const [a, b] of ranges) {
-            target.set(app.codeplug.img.subarray(a, b), a);
+            target.set(cp.img.subarray(a, b), a);
         }
+        if (!applyCustomBlocks(cp, target)) {
+            await app.link.speedDown();
+            await app.link.closeScreen();
+            status('');
+            return;
+        }
+        // what this write sends: a store() while it runs (Save file) adds more, kept for the next one
+        const sentRanges = new Set(cp.customRanges);
+        const sentBlocks = [...cp.pendingBlocks];
+        const sent = () => {
+            cp.customRanges = cp.customRanges.filter((r) => !sentRanges.has(r));
+            for (const [type, entry] of sentBlocks) {
+                if (cp.pendingBlocks.get(type) === entry) {
+                    cp.pendingBlocks.delete(type);
+                }
+            }
+        };
         // the text messages deleted: only where the radio still has the one read (it may have taken new ones over
         // the oldest since)
         for (const m of app.codeplug.smsDeletes) {
@@ -276,8 +294,13 @@ export async function writeRadio() {
                 }
             }
         }
+        // the custom data's last sectors first: a new block's header, which joins it to the chain, goes last (as
+        // custom_data.c), so a write cut short mostly leaves the radio's chain as it was
+        const custom = (s) => (s * L.SECTOR >= L.CUSTOM_DATA) && (s * L.SECTOR < L.CUSTOM_DATA_END);
+        sectors.sort((a, b) => ((custom(a) && custom(b)) ? b - a : a - b));
         app.radioImage = onRadio;
         if (sectors.length === 0) {
+            sent();
             await app.link.speedDown();
             await app.link.closeScreen();
             status(t('nothingToWrite'));
@@ -291,6 +314,7 @@ export async function writeRadio() {
         }
         app.radioImage = target; // what the radio has now
         app.codeplug.smsDeletes = [];
+        sent();
         await app.link.speedDown();
         await app.link.restart();
         status(t('writeDone') + ` (${sectors.length} × 4 KB)`);
@@ -301,6 +325,25 @@ export async function writeRadio() {
         await speedBack();
     } finally {
         progress(0, 0);
+    }
+}
+
+// The changed custom data blocks into target, the radio's image: when its chain is broken where one needs a new place,
+// the user is asked to clear the broken part (as storeCodeplug() for the image here). false: they said no
+function applyCustomBlocks(cp, target) {
+    try {
+        cp.applyCustomBlocks(target);
+        return true;
+    } catch (e) {
+        if (!(e instanceof CustomDataDamaged)) {
+            throw e;
+        }
+        if (!window.confirm(t('customDamagedAsk').replace('{at}', '0x' + (e.at - L.CUSTOM_DATA).toString(16).toUpperCase()))) {
+            toast(t('customDamagedNo'), 8000);
+            return false;
+        }
+        cp.applyCustomBlocks(target, e.at); // for this write only
+        return true;
     }
 }
 

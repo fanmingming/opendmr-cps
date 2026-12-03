@@ -81,7 +81,7 @@ export function viewRadioSettings(main) {
             controls.push({item, row, box});
             rows.append(row);
         }
-        grid.append(el('div', {class: 'card set-card'}, el('div', {class: 'card-head'}, el('h3', {}, groupName(g))), rows));
+        grid.append(el('div', {class: 'card set-card'}, el('div', {class: 'card-head'}, el('h3', {}, localText(g))), rows));
     }
     main.append(el('div', {class: 'settings-scroll'}, grid));
     refresh();

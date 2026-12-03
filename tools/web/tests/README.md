@@ -8,6 +8,7 @@ node tools/web/tests/test-bootloader.mjs  # the chip bootloader, read, check and
 node tools/web/tests/test-screen.mjs      # the 'T' text frames for the radio's screen (js/radio/screen.js)
 node tools/web/tests/test-i18n.mjs        # the interface languages: keys and placeholders as en.js's (js/lang/)
 node tools/web/tests/test-codeplug-validation.mjs  # the review before a write (js/codeplug/validate.js)
+node tools/web/tests/test-custom-data.mjs  # changed custom data blocks placed by type in the radio's chain (js/codeplug/codeplug.js)
 ```
 
 The simulated radios are in the test files: `SimRadio` answers the update program's requests (`DUUPD!`, `L`, `J`, `S`,
