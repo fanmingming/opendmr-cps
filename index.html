@@ -2227,13 +2227,14 @@ const {RadioSettings} = __codeplug_settings;
 const SAT = __codeplug_satellites;
 const TH = __codeplug_themes;
 const BOOT = __codeplug_boot_image;
-const MODES = ['FM', 'DMR', 'P25', 'NXDN', 'M17', 'YSF', 'AM', 'USB', 'LSB'];
-const DIGITAL_MODES = ['DMR', 'P25', 'NXDN', 'M17', 'YSF'];
-const OPENDMR_MODE_TAG = 0xA0;       // codeplug.c: byte 37, 0xA1 AM, 0xA2 USB, 0xA3 LSB; 0xA4 P25, 0xA5 NXDN, 0xA6 M17, 0xA7 YSF (byte 24 digital)
+const MODES = ['FM', 'DMR', 'P25', 'NXDN', 'M17', 'YSF', 'D-STAR', 'AM', 'USB', 'LSB'];
+const DIGITAL_MODES = ['DMR', 'P25', 'NXDN', 'M17', 'YSF', 'D-STAR'];
+const OPENDMR_MODE_TAG = 0xA0;       // codeplug.c: byte 37, 0xA1 AM, 0xA2 USB, 0xA3 LSB; 0xA4 P25, 0xA5 NXDN, 0xA6 M17, 0xA7 YSF, 0xA8 D-STAR (byte 24 digital)
 const OPENDMR_MODE_P25 = 0xA4;
 const OPENDMR_MODE_NXDN = 0xA5;
 const OPENDMR_MODE_M17 = 0xA6;
 const OPENDMR_MODE_YSF = 0xA7;
+const OPENDMR_MODE_DSTAR = 0xA8;
 // NXDN's RAN (codeplug.h codeplug_nxdn_ran()): 0 - 63 in byte 44 (DMR's colour code); out of range: 1. 0 receives any
 const NXDN_RAN_DEFAULT = 1;
 const NXDN_RAN_MAX = 63;
@@ -2242,8 +2243,52 @@ const M17_CAN_MAX = 15; // M17's channel access number, byte 44 (codeplug.h code
 // without the tag the firmware uses 0. It is sent in the FICH's squelch code; received calls are not filtered by it.
 const YSF_DGID_MAX = 99;
 const YSF_DGID_TAG = 0xB0;
+// D-STAR (codeplug.h codeplug_dstar_via_repeater()): bit 0 of byte 44, tagged in byte 42 with 0xB1: via the repeater or
+// hotspot of the D-STAR settings (RPT1 its callsign + module, RPT2 + G), else simplex (DIRECT)
+const DSTAR_TAG = 0xB1;
+// The D-STAR settings (OpenDMR services/dstar_radio.h dstar_settings_t, custom data block "DT" 10, 48 bytes): version 1,
+// the module, the repeater's callsign (8), MY2 (4), YOUR (8), the message (20), 6 reserved; text space padded
+const DSTAR_BLOCK_TYPE = 0x4454000A;
+const DSTAR_BLOCK_LENGTH = 48;
 // The radio's NXDN ID (OpenDMR services/nxdn_id.c, a custom data block "DT" 6): version 1, 0, the ID little endian;
 // 0 or no block: the DMR ID
+// The D-STAR settings block <-> {module, repeater, my2, your, message} (strings, trailing spaces cut; module '' or
+// 'A' - 'Z'); no block or another version: all empty (the radio then sends to CQCQCQ, simplex)
+function readDstarSettings(b) {
+    const text = (from, n) => {
+        let s = '';
+        for (let i = 0; i < n; i++) {
+            const c = b[from + i];
+            s += (c >= 0x20 && c < 0x7F) ? String.fromCharCode(c) : ' ';
+        }
+        return s.replace(/ +$/, '');
+    };
+    if (!b || b[0] !== 1) {
+        return {module: '', repeater: '', my2: '', your: '', message: ''};
+    }
+    const m = String.fromCharCode(b[1]);
+    return {module: /[A-Z]/.test(m) ? m : '', repeater: text(2, 8), my2: text(10, 4), your: text(14, 8),
+        message: text(22, 20)};
+}
+
+function writeDstarSettings(d) {
+    const b = new Uint8Array(DSTAR_BLOCK_LENGTH);
+    const put = (from, n, s, upper = true) => {
+        const t = (upper ? (s || '').toUpperCase() : (s || ''));
+        for (let i = 0; i < n; i++) {
+            const c = i < t.length ? t.charCodeAt(i) : 0x20;
+            b[from + i] = (c >= 0x20 && c < 0x7F) ? c : 0x20;
+        }
+    };
+    b[0] = 1;
+    b[1] = /^[A-Z]$/.test((d.module || '').toUpperCase()) ? d.module.toUpperCase().charCodeAt(0) : 0x20;
+    put(2, 8, d.repeater);
+    put(10, 4, d.my2);
+    put(14, 8, d.your);
+    put(22, 20, d.message, false);
+    return b;
+}
+
 // store(): a new custom data block needed, but the area's chain of blocks is broken at `at` (#124)
 class CustomDataDamaged extends Error {
     constructor(at) {
@@ -2523,6 +2568,10 @@ class Codeplug {
         const nxdnBlock = this.findCustomBlock(NXDN_ID_BLOCK_TYPE);
         this.nxdnIdRead = (nxdnBlock && nxdnBlock.length === NXDN_ID_BLOCK_LENGTH && img[nxdnBlock.data] === 1) ?
             (img[nxdnBlock.data + 2] | (img[nxdnBlock.data + 3] << 8)) : 0;
+        const dstarBlock = this.findCustomBlock(DSTAR_BLOCK_TYPE);
+        this.dstar = readDstarSettings((dstarBlock && dstarBlock.length === DSTAR_BLOCK_LENGTH) ?
+            img.subarray(dstarBlock.data, dstarBlock.data + DSTAR_BLOCK_LENGTH) : null);
+        this.dstarRead = JSON.stringify(this.dstar);
         const langBlock = this.findCustomBlock(LANGUAGE_BLOCK_TYPE);
         const oldLangBlock = this.findCustomBlock(OLD_LANGUAGE_BLOCK_TYPE);
         if (langBlock && langBlock.length === LANGUAGE_BLOCK_LENGTH && img[langBlock.data] === 1) {
@@ -2626,7 +2675,8 @@ class Codeplug {
         let mode = 'FM';
         if (raw[24] !== 0) {
             mode = (raw[37] === OPENDMR_MODE_P25) ? 'P25' : (raw[37] === OPENDMR_MODE_NXDN) ? 'NXDN' :
-                (raw[37] === OPENDMR_MODE_M17) ? 'M17' : (raw[37] === OPENDMR_MODE_YSF) ? 'YSF' : 'DMR';
+                (raw[37] === OPENDMR_MODE_M17) ? 'M17' : (raw[37] === OPENDMR_MODE_YSF) ? 'YSF' :
+                (raw[37] === OPENDMR_MODE_DSTAR) ? 'D-STAR' : 'DMR';
         } else {
             const index = raw[37] ^ OPENDMR_MODE_TAG;
             mode = ['FM', 'AM', 'USB', 'LSB'][index] ?? 'FM';
@@ -2642,10 +2692,12 @@ class Codeplug {
             txTone: toneFromCodeplug(u16(raw, 34)),
             power: raw[25],          // 0: the radio's setting, 1 - 10: POWER_LEVELS[power - 1]
             tot: raw[27] * 15,       // s, 0: off
-            colourCode: (mode === 'P25' || mode === 'NXDN' || mode === 'M17' || mode === 'YSF') ? 1 : (raw[44] & 0x0F),
+            colourCode: (mode === 'P25' || mode === 'NXDN' || mode === 'M17' || mode === 'YSF' || mode === 'D-STAR') ? 1 :
+                (raw[44] & 0x0F),
             ran: (raw[44] <= NXDN_RAN_MAX) ? raw[44] : NXDN_RAN_DEFAULT,
             can: (raw[44] <= M17_CAN_MAX) ? raw[44] : 0,
             dgid: (raw[42] === YSF_DGID_TAG && raw[44] <= YSF_DGID_MAX) ? raw[44] : 0,
+            dstarRepeater: raw[42] === DSTAR_TAG && (raw[44] & 1) !== 0, // via the D-STAR settings' repeater
             nac: ((raw[42] & 0xF0) === 0xA0) ? (((raw[42] & 0x0F) << 8) | raw[44]) : P25_NAC_DEFAULT,
             timeslot: (raw[49] & FLAG2_TS2) ? 2 : 1,
             contact: u16(raw, 46),   // contact index, 0: none
@@ -2680,6 +2732,7 @@ class Codeplug {
         raw[24] = DIGITAL_MODES.includes(ch.mode) ? 1 : 0;
         raw[37] = (ch.mode === 'P25') ? OPENDMR_MODE_P25 : (ch.mode === 'NXDN') ? OPENDMR_MODE_NXDN :
             (ch.mode === 'M17') ? OPENDMR_MODE_M17 : (ch.mode === 'YSF') ? OPENDMR_MODE_YSF :
+            (ch.mode === 'D-STAR') ? OPENDMR_MODE_DSTAR :
             (ANALOG_MODE_INDEX[ch.mode] ? (OPENDMR_MODE_TAG | ANALOG_MODE_INDEX[ch.mode]) : 0);
         setU16(raw, 32, toneToCodeplug(ch.rxTone));
         setU16(raw, 34, toneToCodeplug(ch.txTone));
@@ -2695,6 +2748,9 @@ class Codeplug {
         } else if (ch.mode === 'YSF') {
             raw[44] = (ch.dgid >= 0 && ch.dgid <= YSF_DGID_MAX) ? ch.dgid : 0; // as codeplug_set_ysf_dgid()
             raw[42] = YSF_DGID_TAG;
+        } else if (ch.mode === 'D-STAR') {
+            raw[44] = ch.dstarRepeater ? 1 : 0; // as codeplug_set_dstar_via_repeater()
+            raw[42] = DSTAR_TAG;
         } else {
             raw[44] = ch.colourCode & 0x0F;
         }
@@ -2747,7 +2803,7 @@ class Codeplug {
     static newChannel(number) {
         return {
             number, name: 'CH' + number, mode: 'FM', rx: 145500000, tx: 145500000, rxTone: '', txTone: '',
-            power: 0, tot: 0, colourCode: 1, nac: P25_NAC_DEFAULT, ran: NXDN_RAN_DEFAULT, can: 0, dgid: 0, timeslot: 1, contact: 0, rxGroup: 0, aprs: 0, wide: true,
+            power: 0, tot: 0, colourCode: 1, nac: P25_NAC_DEFAULT, ran: NXDN_RAN_DEFAULT, can: 0, dgid: 0, dstarRepeater: false, timeslot: 1, contact: 0, rxGroup: 0, aprs: 0, wide: true,
             rxOnly: false, p25Trunk: false, zoneSkip: false, allSkip: false, vox: false, squelch: 0, beep: true, eco: true,
             forceDmo: false, dmrId: 0, step: 12500, taTx1: 0, taTx2: 0, latitude: null, longitude: null,
             useLocation: false, raw: null,
@@ -2931,6 +2987,9 @@ class Codeplug {
         if (this.general.nxdnId !== this.nxdnIdRead) {
             out.push({type: NXDN_ID_BLOCK_TYPE, length: NXDN_ID_BLOCK_LENGTH});
         }
+        if (JSON.stringify(this.dstar) !== this.dstarRead) {
+            out.push({type: DSTAR_BLOCK_TYPE, length: DSTAR_BLOCK_LENGTH});
+        }
         if (this.settings.languageDirty || this.settings.language !== this.languageRead) {
             out.push({type: LANGUAGE_BLOCK_TYPE, length: LANGUAGE_BLOCK_LENGTH});
         }
@@ -2971,6 +3030,10 @@ class Codeplug {
             const id = this.general.nxdnId;
             this.storeCustomBlock(NXDN_ID_BLOCK_TYPE, new Uint8Array([1, 0, id & 0xFF, (id >> 8) & 0xFF]), 'NXDN ID');
             this.nxdnIdRead = id;
+        }
+        if (JSON.stringify(this.dstar) !== this.dstarRead) { // no block made while nothing is changed
+            this.storeCustomBlock(DSTAR_BLOCK_TYPE, writeDstarSettings(this.dstar), 'D-STAR settings');
+            this.dstarRead = JSON.stringify(this.dstar);
         }
         if (this.settings.languageDirty || this.settings.language !== this.languageRead) {
             const block = new Uint8Array(LANGUAGE_BLOCK_LENGTH);
@@ -3079,7 +3142,7 @@ class Codeplug {
     }
 }
 
-return {MODES, DIGITAL_MODES, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, CustomDataDamaged, NXDN_ID_BLOCK_TYPE, LANGUAGE_BLOCK_TYPE, P25_NAC_DEFAULT, P25_NAC_ANY, CALL_TYPES, POWER_LEVELS, STEPS_HZ, CTCSS, DCS, BANDS, frequencyValid, LOCKOUT_BLOCK_TYPE, LOCKOUTS_MAX, TA_TX, toneFromCodeplug, toneToCodeplug, toneChoices, degreesFromFixed24, degreesToFixed24, APRS_CONFIG_SIZE, APRS_CONFIGS_MAX, APRS_SYMBOL_NAMES, aprsSymbolChoices, aprsSymbolOf, newAprsConfig, Codeplug};
+return {MODES, DIGITAL_MODES, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, DSTAR_BLOCK_TYPE, CustomDataDamaged, NXDN_ID_BLOCK_TYPE, LANGUAGE_BLOCK_TYPE, P25_NAC_DEFAULT, P25_NAC_ANY, CALL_TYPES, POWER_LEVELS, STEPS_HZ, CTCSS, DCS, BANDS, frequencyValid, LOCKOUT_BLOCK_TYPE, LOCKOUTS_MAX, TA_TX, toneFromCodeplug, toneToCodeplug, toneChoices, degreesFromFixed24, degreesToFixed24, APRS_CONFIG_SIZE, APRS_CONFIGS_MAX, APRS_SYMBOL_NAMES, aprsSymbolChoices, aprsSymbolOf, newAprsConfig, Codeplug};
 })();
 
 // ---- js/lang/en.js ----
@@ -3370,6 +3433,14 @@ const LANG = {
         secYsf: 'YSF',
         dgid: 'DG-ID',
         helpDgid: 'YSF DG-ID (0 - 99), sent with your transmissions; receive: any DG-ID (not filtered by it). The radio can also change it with # on a YSF screen.',
+        secDstar: 'D-STAR',
+        dstarViaRepeater: 'Via repeater / hotspot',
+        helpDstarViaRepeater: 'Off: simplex (RPT1 and RPT2 DIRECT). On: through the repeater or hotspot set on the General page under D-STAR (RPT1 its callsign and module, RPT2 its gateway).',
+        dstarRepeater: 'Repeater / hotspot callsign',
+        helpDstarRepeater: 'The callsign of the repeater or hotspot (without the module), used by channels marked "via repeater": RPT1 = callsign + module, RPT2 = callsign + G.',
+        dstarModule: 'Module',
+        dstarMessage: 'Message (20 characters)',
+        helpDstarYour: 'Who your calls go to: empty sends CQCQCQ; "       E" (7 spaces and E) is the echo test of the gateway, reflector commands as the gateway takes them.',
         ran: 'RAN',
         ranAny: 'any',
         helpRan: 'NXDN radio access number (0 - 63). Receive: only this RAN, 0 any; transmit: this RAN.',
@@ -3940,6 +4011,14 @@ const LANG = {
         secYsf: 'YSF',
         dgid: 'DG-ID',
         helpDgid: 'DG-ID de YSF (0 - 99), enviado con tus transmisiones; recepción: cualquier DG-ID (no se filtra). La radio también puede cambiarlo con # en una pantalla YSF.',
+        secDstar: 'D-STAR',
+        dstarViaRepeater: 'Por repetidor / hotspot',
+        helpDstarViaRepeater: 'Apagado: símplex (RPT1 y RPT2 DIRECT). Encendido: a través del repetidor o hotspot configurado en la página General, D-STAR (RPT1 su indicativo y módulo, RPT2 su pasarela).',
+        dstarRepeater: 'Indicativo del repetidor / hotspot',
+        helpDstarRepeater: 'El indicativo del repetidor o hotspot (sin el módulo), usado por los canales marcados "por repetidor": RPT1 = indicativo + módulo, RPT2 = indicativo + G.',
+        dstarModule: 'Módulo',
+        dstarMessage: 'Mensaje (20 caracteres)',
+        helpDstarYour: 'A quién van tus llamadas: vacío envía CQCQCQ; "       E" (7 espacios y E) es el eco de la pasarela, los comandos de reflector como los acepte la pasarela.',
         ran: 'RAN',
         ranAny: 'cualquiera',
         helpRan: 'Número de acceso de radio NXDN (0 - 63). Recepción: solo este RAN, 0 cualquiera; transmisión: este RAN.',
@@ -4510,6 +4589,14 @@ const LANG = {
         secYsf: 'YSF',
         dgid: 'DG-ID',
         helpDgid: 'DG-ID для YSF (0–99), передаётся с вашими вызовами; приём: любой DG-ID (фильтрации нет). На радиостанции его можно изменить клавишей # на экране YSF.',
+        secDstar: 'D-STAR',
+        dstarViaRepeater: 'Через ретранслятор / хотспот',
+        helpDstarViaRepeater: 'Выкл.: симплекс (RPT1 и RPT2 DIRECT). Вкл.: через ретранслятор или хотспот, заданный на странице «Общие», раздел D-STAR (RPT1 его позывной и модуль, RPT2 его шлюз).',
+        dstarRepeater: 'Позывной ретранслятора / хотспота',
+        helpDstarRepeater: 'Позывной ретранслятора или хотспота (без модуля) для каналов «через ретранслятор»: RPT1 = позывной + модуль, RPT2 = позывной + G.',
+        dstarModule: 'Модуль',
+        dstarMessage: 'Сообщение (20 символов)',
+        helpDstarYour: 'Кому идут ваши вызовы: пусто — CQCQCQ; «       E» (7 пробелов и E) — эхо шлюза, команды рефлектора в формате шлюза.',
         ran: 'RAN',
         ranAny: 'любой',
         helpRan: 'Номер доступа радиостанции NXDN (0–63). Приём: только этот RAN, 0 — любой; передача: этот RAN.',
@@ -5073,6 +5160,14 @@ const LANG = {
         secYsf: 'YSF',
         dgid: 'DG-ID',
         helpDgid: 'YSF 的 DG-ID（0 - 99），发射时送出；接收不过滤，可收任意 DG-ID。电台在 YSF 界面按 # 也能修改。',
+        secDstar: 'D-STAR',
+        dstarViaRepeater: '经中继 / 热点',
+        helpDstarViaRepeater: '关：直通（RPT1、RPT2 为 DIRECT）。开：经“常规”页 D-STAR 里设置的中继或热点（RPT1 为它的呼号加模块，RPT2 为它的网关）。',
+        dstarRepeater: '中继 / 热点呼号',
+        helpDstarRepeater: '中继或热点的呼号（不含模块字母），用于标了“经中继”的信道：RPT1 = 呼号 + 模块，RPT2 = 呼号 + G。',
+        dstarModule: '模块',
+        dstarMessage: '短消息（20 字符）',
+        helpDstarYour: '呼叫发给谁：留空发 CQCQCQ；“       E”（7 个空格加 E）是网关的回声测试，反射器命令按网关的格式填写。',
         ran: 'RAN',
         ranAny: '全部',
         helpRan: 'NXDN 的无线接入号（0 - 63）。接收只收相同 RAN 的信号，0 收全部；发射用这个 RAN。',
@@ -8620,7 +8715,7 @@ return {createFlasher};
 // ---- js/version.js ----
 const __version = (() => {
 // The version of this editor (CHANGELOG.md; tagged v<VERSION> in git)
-const VERSION = '0.13.3';
+const VERSION = '0.14.0';
 
 return {VERSION};
 })();
@@ -8885,8 +8980,8 @@ const __codeplug_csv = (() => {
 // The codeplug as CSV files, in the OpenGD77 CPS's format (its File > CSV export: Channels.csv, Zones.csv,
 // Contacts.csv, TG_Lists.csv, APRS.csv; the same headers and values), so its files import here as they are, and a list
 // from another CPS can be edited into them by hand or in a spreadsheet. What OpenDMR has more is in columns added at
-// the end of Channels.csv (NAC, Step, Force DMO, RAN, CAN, DG-ID, P25 Trunk) and in more Channel Type values (AM, USB,
-// LSB, P25, NXDN, M17, YSF).
+// the end of Channels.csv (NAC, Step, Force DMO, RAN, CAN, DG-ID, P25 Trunk, D-STAR Repeater) and in more Channel Type
+// values (AM, USB, LSB, P25, NXDN, M17, YSF, D-STAR).
 // docs/csv.md describes the files.
 //
 // Import: the files given (any of them) are told apart by their header; columns are found by name (any case and
@@ -9015,7 +9110,7 @@ const CHANNEL_HEADER = ['Channel Number', 'Channel Name', 'Channel Type', 'Rx Fr
     'Bandwidth (kHz)', 'Colour Code', 'Timeslot', 'Contact', 'TG List', 'DMR ID', 'TS1_TA_Tx', 'TS2_TA_Tx ID',
     'RX Tone', 'TX Tone', 'Squelch', 'Power', 'Rx Only', 'Zone Skip', 'All Skip', 'TOT', 'VOX', 'No Beep', 'No Eco',
     'APRS', 'Latitude', 'Longitude', 'Use Location',
-    'NAC', 'Step (kHz)', 'Force DMO', 'RAN', 'CAN', 'DG-ID', 'P25 Trunk']; // OpenDMR's
+    'NAC', 'Step (kHz)', 'Force DMO', 'RAN', 'CAN', 'DG-ID', 'P25 Trunk', 'D-STAR Repeater']; // OpenDMR's
 
 function squelchText(sql) {
     if (sql === 0) {
@@ -9053,6 +9148,7 @@ function channelRow(ch, cp) {
         ch.mode === 'M17' ? ch.can : '',
         ch.mode === 'YSF' ? ch.dgid : '',
         ch.mode === 'P25' ? yesNo(ch.p25Trunk) : '',
+        ch.mode === 'D-STAR' ? yesNo(ch.dstarRepeater) : '',
     ];
 }
 
@@ -9453,7 +9549,7 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             const type = r.cell('Channel Type', 'Mode').toUpperCase();
             ch.mode = ({ANALOGUE: 'FM', ANALOG: 'FM', DIGITAL: 'DMR', '': 'FM'})[type] ?? MODES.find((m) => m === type);
             if (!ch.mode) {
-                fail(`Channel Type "${r.cell('Channel Type')}" is not Analogue, Digital, AM, USB, LSB, P25, NXDN, M17 or YSF`);
+                fail(`Channel Type "${r.cell('Channel Type')}" is not Analogue, Digital, AM, USB, LSB, P25, NXDN, M17, YSF or D-STAR`);
             }
             const rx = r.cell('Rx Frequency');
             if (rx === '') {
@@ -9532,6 +9628,7 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             const dgid = r.cell('DG-ID');
             ch.dgid = dgid === '' ? 0 : number(dgid, 0, YSF_DGID_MAX);
             ch.p25Trunk = (ch.mode === 'P25') && bool(r.cell('P25 Trunk'));
+            ch.dstarRepeater = (ch.mode === 'D-STAR') && bool(r.cell('D-STAR Repeater'));
             imported.push(ch);
         });
         report.counts.channels = imported.length;
@@ -11121,8 +11218,9 @@ function channelEditor(ch, opts) {
         const nxdn = ch.mode === 'NXDN';
         const m17 = ch.mode === 'M17';
         const ysf = ch.mode === 'YSF';
+        const dstar = ch.mode === 'D-STAR';
         const dmr = ch.mode === 'DMR';
-        const analog = !dmr && !p25 && !nxdn && !m17 && !ysf;
+        const analog = !dmr && !p25 && !nxdn && !m17 && !ysf && !dstar;
         const set = (k, redraw = false) => (v) => {
             ch[k] = v;
             opts.changed?.();
@@ -11152,7 +11250,7 @@ function channelEditor(ch, opts) {
                 field(t('squelch'), select([[0, t('fromRadio')], ...Array.from({length: 21}, (_, i) => [i + 1, (i * 5) + '%'])],
                     ch.squelch, (v) => set('squelch')(+v))),
             )) : el('div', {class: 'section'}, el('h4', {}, t(p25 ? 'secP25' : nxdn ? 'secNxdn' : m17 ? 'secM17' :
-                ysf ? 'secYsf' : 'secDmr')),
+                ysf ? 'secYsf' : dstar ? 'secDstar' : 'secDmr')),
                 el('div', {class: 'fields'},
                 m17 ? field(t('can'), select([...Array(M17_CAN_MAX + 1).keys()].map((i) => [i, i]), ch.can,
                     (v) => set('can')(+v)), {help: 'helpCan'}) : null,
@@ -11161,7 +11259,8 @@ function channelEditor(ch, opts) {
                     ch.ran, (v) => set('ran')(+v)), {help: 'helpRan'}) : null,
                 ysf ? field(t('dgid'), valueInput(ch.dgid, set('dgid'), intRange(0, YSF_DGID_MAX)),
                     {help: 'helpDgid'}) : null,
-                (nxdn || m17 || ysf) ? null : p25 ? field(t('nac'), valueInput(ch.nac, set('nac'), (s) => {
+                dstar ? check(t('dstarViaRepeater'), ch.dstarRepeater, set('dstarRepeater'), 'helpDstarViaRepeater') : null,
+                (nxdn || m17 || ysf || dstar) ? null : p25 ? field(t('nac'), valueInput(ch.nac, set('nac'), (s) => {
                     const hex = s.trim().split(/\s/)[0];
                     const v = /^[0-9a-fA-F]{1,3}$/.test(hex) ? parseInt(hex, 16) : NaN;
                     return Number.isNaN(v) ? null : v;
@@ -11169,9 +11268,9 @@ function channelEditor(ch, opts) {
                     : field(t('colourCode'), select([...Array(16).keys()].map((i) => [i, i]), ch.colourCode, (v) => set('colourCode')(+v))),
                 p25 ? check(t('p25Trunk'), ch.p25Trunk, set('p25Trunk'), 'helpP25Trunk') : null,
                 !dmr ? null : field(t('timeslot'), select([[1, 'TS1'], [2, 'TS2']], ch.timeslot, (v) => set('timeslot')(+v))),
-                (m17 || ysf) ? null : field(t(p25 ? 'talkgroup' : 'contact'), select([[0, t('none')], ...app.codeplug.contacts.map((c) => [c.index, `${c.name} · ${c.id}`])],
+                (m17 || ysf || dstar) ? null : field(t(p25 ? 'talkgroup' : 'contact'), select([[0, t('none')], ...app.codeplug.contacts.map((c) => [c.index, `${c.name} · ${c.id}`])],
                     ch.contact, (v) => set('contact')(+v)), {wide: true}),
-                (m17 || ysf) ? null : field(t('rxGroup'), select([[0, t('none')], ...app.codeplug.rxGroups.map((g) => [g.number, g.name])],
+                (m17 || ysf || dstar) ? null : field(t('rxGroup'), select([[0, t('none')], ...app.codeplug.rxGroups.map((g) => [g.number, g.name])],
                     ch.rxGroup, (v) => set('rxGroup')(+v)), {wide: true}),
                 !dmr ? null : field(t('channelDmrId'), valueInput(ch.dmrId || '', (v) => set('dmrId')(v || 0),
                     (s) => (s === '' ? 0 : intRange(1, 16777215)(s)), (v) => v || ''), {wide: true}),
@@ -11311,6 +11410,10 @@ function viewChannels(main) {
         }
         if (ch.mode === 'YSF') {
             return 'DG-ID ' + ch.dgid;
+        }
+        if (ch.mode === 'D-STAR') {
+            const d = app.codeplug.dstar;
+            return ch.dstarRepeater ? `RPT ${d.repeater || '?'} ${d.module || '?'}` : 'DIRECT';
         }
         return [ch.rxTone, ch.txTone].some((x) => x) ? `${ch.rxTone || '—'} / ${ch.txTone || '—'}` : '';
     }
@@ -12459,6 +12562,33 @@ function bootImageCard() {
             resetBtn));
 }
 
+// D-STAR's text fields: ASCII only, at most n characters (callsigns in capitals)
+function asciiInput(value, n, onChange, upper = true) {
+    const input = el('input', {value, spellcheck: false, maxlength: n});
+    input.addEventListener('change', () => {
+        let v = input.value.replace(/[^ -~]/g, '').slice(0, n);
+        v = upper ? v.toUpperCase() : v;
+        input.value = v;
+        onChange(v);
+    });
+    return input;
+}
+
+// The D-STAR settings (a custom data block): the repeater or hotspot that channels marked "via repeater" go through
+// (RPT1 its callsign + module, RPT2 + G), MY2, YOUR (empty: CQCQCQ), the slow data's message
+function dstarCard() {
+    const d = app.codeplug.dstar;
+    const modules = [['', t('none')], ...'ABCDE'.split('').map((m) => [m, m])];
+    return el('div', {class: 'card form-card'},
+        el('h3', {class: 'card-title'}, 'D-STAR'),
+        el('div', {class: 'fields'},
+            field(t('dstarRepeater'), asciiInput(d.repeater, 7, (v) => (d.repeater = v.trim())), {help: 'helpDstarRepeater'}),
+            field(t('dstarModule'), select(modules, d.module, (v) => (d.module = v))),
+            field('MY2', asciiInput(d.my2, 4, (v) => (d.my2 = v.trim()))),
+            field('YOUR', asciiInput(d.your, 8, (v) => (d.your = v.replace(/ +$/, ''))), {help: 'helpDstarYour'}),
+            field(t('dstarMessage'), asciiInput(d.message, 20, (v) => (d.message = v.replace(/ +$/, '')), false))));
+}
+
 function viewGeneral(main) {
     const g = app.codeplug.general;
     const info = app.radio ? [
@@ -12476,6 +12606,7 @@ function viewGeneral(main) {
                     field(t('dmrId'), valueInput(g.dmrId, (v) => (g.dmrId = v), intRange(0, 16777215))),
                     field(t('nxdnId'), valueInput(g.nxdnId || '', (v) => (g.nxdnId = v || 0),
                         (s) => (s === '' ? 0 : intRange(1, 65535)(s)), (v) => v || ''), {help: 'helpNxdnId'}))),
+            dstarCard(),
             bootImageCard(),
             el('div', {class: 'card form-card'},
                 el('h3', {class: 'card-title'}, t('radioInfo')),
