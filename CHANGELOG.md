@@ -1,5 +1,18 @@
 # Changelog / 版本记录
 
+## 0.14.0 (2026-12-04)
+
+Goes with OpenDMR 0.11.0. 配合 OpenDMR 0.11.0。
+
+- D-STAR ([#56](https://github.com/va3bpf/opendmr-cps/pull/56)): channels in mode D-STAR; a channel's route (direct, or
+  via the repeater of the D-STAR settings), also in the channel list and the CSV ("D-STAR Repeater"); General → D-STAR:
+  the repeater's callsign and module, MY2, YOUR and the message the radio sends.
+  D-STAR：信道可选 D-STAR 模式；每个信道选直连或经 D-STAR 设置里的中继（信道列表和 CSV 的「D-STAR Repeater」列也有）；
+  常规 → D-STAR：中继呼号和模块、MY2、YOUR，以及电台发送的短消息。
+- Contributing rules ([#57](https://github.com/va3bpf/opendmr-cps/pull/57)): CONTRIBUTING.md; untested pull requests,
+  drafts older than 7 days and pull requests to main are closed.
+  贡献规则：新增 CONTRIBUTING.md；没测过的 PR、超过 7 天的草稿和提到 main 的 PR 会被关闭。
+
 ## 0.13.3 (2026-12-03)
 
 Fixes for 0.13.2; goes with OpenDMR 0.10.4. 0.13.2 的修复，配合 OpenDMR 0.10.4。

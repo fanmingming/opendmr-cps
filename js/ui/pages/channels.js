@@ -44,8 +44,9 @@ function channelEditor(ch, opts) {
         const nxdn = ch.mode === 'NXDN';
         const m17 = ch.mode === 'M17';
         const ysf = ch.mode === 'YSF';
+        const dstar = ch.mode === 'D-STAR';
         const dmr = ch.mode === 'DMR';
-        const analog = !dmr && !p25 && !nxdn && !m17 && !ysf;
+        const analog = !dmr && !p25 && !nxdn && !m17 && !ysf && !dstar;
         const set = (k, redraw = false) => (v) => {
             ch[k] = v;
             opts.changed?.();
@@ -75,7 +76,7 @@ function channelEditor(ch, opts) {
                 field(t('squelch'), select([[0, t('fromRadio')], ...Array.from({length: 21}, (_, i) => [i + 1, (i * 5) + '%'])],
                     ch.squelch, (v) => set('squelch')(+v))),
             )) : el('div', {class: 'section'}, el('h4', {}, t(p25 ? 'secP25' : nxdn ? 'secNxdn' : m17 ? 'secM17' :
-                ysf ? 'secYsf' : 'secDmr')),
+                ysf ? 'secYsf' : dstar ? 'secDstar' : 'secDmr')),
                 el('div', {class: 'fields'},
                 m17 ? field(t('can'), select([...Array(M17_CAN_MAX + 1).keys()].map((i) => [i, i]), ch.can,
                     (v) => set('can')(+v)), {help: 'helpCan'}) : null,
@@ -84,7 +85,8 @@ function channelEditor(ch, opts) {
                     ch.ran, (v) => set('ran')(+v)), {help: 'helpRan'}) : null,
                 ysf ? field(t('dgid'), valueInput(ch.dgid, set('dgid'), intRange(0, YSF_DGID_MAX)),
                     {help: 'helpDgid'}) : null,
-                (nxdn || m17 || ysf) ? null : p25 ? field(t('nac'), valueInput(ch.nac, set('nac'), (s) => {
+                dstar ? check(t('dstarViaRepeater'), ch.dstarRepeater, set('dstarRepeater'), 'helpDstarViaRepeater') : null,
+                (nxdn || m17 || ysf || dstar) ? null : p25 ? field(t('nac'), valueInput(ch.nac, set('nac'), (s) => {
                     const hex = s.trim().split(/\s/)[0];
                     const v = /^[0-9a-fA-F]{1,3}$/.test(hex) ? parseInt(hex, 16) : NaN;
                     return Number.isNaN(v) ? null : v;
@@ -92,9 +94,9 @@ function channelEditor(ch, opts) {
                     : field(t('colourCode'), select([...Array(16).keys()].map((i) => [i, i]), ch.colourCode, (v) => set('colourCode')(+v))),
                 p25 ? check(t('p25Trunk'), ch.p25Trunk, set('p25Trunk'), 'helpP25Trunk') : null,
                 !dmr ? null : field(t('timeslot'), select([[1, 'TS1'], [2, 'TS2']], ch.timeslot, (v) => set('timeslot')(+v))),
-                (m17 || ysf) ? null : field(t(p25 ? 'talkgroup' : 'contact'), select([[0, t('none')], ...app.codeplug.contacts.map((c) => [c.index, `${c.name} · ${c.id}`])],
+                (m17 || ysf || dstar) ? null : field(t(p25 ? 'talkgroup' : 'contact'), select([[0, t('none')], ...app.codeplug.contacts.map((c) => [c.index, `${c.name} · ${c.id}`])],
                     ch.contact, (v) => set('contact')(+v)), {wide: true}),
-                (m17 || ysf) ? null : field(t('rxGroup'), select([[0, t('none')], ...app.codeplug.rxGroups.map((g) => [g.number, g.name])],
+                (m17 || ysf || dstar) ? null : field(t('rxGroup'), select([[0, t('none')], ...app.codeplug.rxGroups.map((g) => [g.number, g.name])],
                     ch.rxGroup, (v) => set('rxGroup')(+v)), {wide: true}),
                 !dmr ? null : field(t('channelDmrId'), valueInput(ch.dmrId || '', (v) => set('dmrId')(v || 0),
                     (s) => (s === '' ? 0 : intRange(1, 16777215)(s)), (v) => v || ''), {wide: true}),
@@ -234,6 +236,10 @@ export function viewChannels(main) {
         }
         if (ch.mode === 'YSF') {
             return 'DG-ID ' + ch.dgid;
+        }
+        if (ch.mode === 'D-STAR') {
+            const d = app.codeplug.dstar;
+            return ch.dstarRepeater ? `RPT ${d.repeater || '?'} ${d.module || '?'}` : 'DIRECT';
         }
         return [ch.rxTone, ch.txTone].some((x) => x) ? `${ch.rxTone || '—'} / ${ch.txTone || '—'}` : '';
     }

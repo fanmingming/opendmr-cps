@@ -50,7 +50,7 @@ The first 28 are the OpenGD77 ones, the last 4 OpenDMR's.
 | --- | --- |
 | Channel Number | 1 – 1024 (Replace only) |
 | Channel Name | 16 bytes at most (a Chinese character takes 2); characters without a GB2312 code show as ? |
-| Channel Type | `Analogue` (FM), `Digital` (DMR); OpenDMR also `AM`, `USB`, `LSB`, `P25`, `NXDN`, `M17`, `YSF` |
+| Channel Type | `Analogue` (FM), `Digital` (DMR); OpenDMR also `AM`, `USB`, `LSB`, `P25`, `NXDN`, `M17`, `YSF`, `D-STAR` |
 | Rx Frequency | MHz, `439.46250` |
 | Tx Frequency | MHz; empty: the Rx frequency |
 | Bandwidth (kHz) | `12.5` or `25` (analogue) |
@@ -77,6 +77,7 @@ The first 28 are the OpenGD77 ones, the last 4 OpenDMR's.
 | CAN | **OpenDMR**: M17's channel access number, 0 - 15, empty: 0 (transmitted; receive: not filtered) |
 | DG-ID | **OpenDMR**: YSF's DG-ID, 0 - 99, empty: 0 (transmitted; receive: not filtered) |
 | P25 Trunk | **OpenDMR**: the P25 channel is a trunked system's control channel (Yes / No, empty = No): the radio follows its voice channel grants and never transmits on it; empty in other modes |
+| D-STAR Repeater | **OpenDMR**: a D-STAR channel goes via a repeater or hotspot (Yes / No, empty = No: simplex); the repeater's callsign and module are in D-STAR on the General page |
 
 `Yes / No` columns also take `True / False`, `1 / 0`.
 

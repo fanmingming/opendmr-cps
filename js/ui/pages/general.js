@@ -100,6 +100,33 @@ function bootImageCard() {
             resetBtn));
 }
 
+// D-STAR's text fields: ASCII only, at most n characters (callsigns in capitals)
+function asciiInput(value, n, onChange, upper = true) {
+    const input = el('input', {value, spellcheck: false, maxlength: n});
+    input.addEventListener('change', () => {
+        let v = input.value.replace(/[^ -~]/g, '').slice(0, n);
+        v = upper ? v.toUpperCase() : v;
+        input.value = v;
+        onChange(v);
+    });
+    return input;
+}
+
+// The D-STAR settings (a custom data block): the repeater or hotspot that channels marked "via repeater" go through
+// (RPT1 its callsign + module, RPT2 + G), MY2, YOUR (empty: CQCQCQ), the slow data's message
+function dstarCard() {
+    const d = app.codeplug.dstar;
+    const modules = [['', t('none')], ...'ABCDE'.split('').map((m) => [m, m])];
+    return el('div', {class: 'card form-card'},
+        el('h3', {class: 'card-title'}, 'D-STAR'),
+        el('div', {class: 'fields'},
+            field(t('dstarRepeater'), asciiInput(d.repeater, 7, (v) => (d.repeater = v.trim())), {help: 'helpDstarRepeater'}),
+            field(t('dstarModule'), select(modules, d.module, (v) => (d.module = v))),
+            field('MY2', asciiInput(d.my2, 4, (v) => (d.my2 = v.trim()))),
+            field('YOUR', asciiInput(d.your, 8, (v) => (d.your = v.replace(/ +$/, ''))), {help: 'helpDstarYour'}),
+            field(t('dstarMessage'), asciiInput(d.message, 20, (v) => (d.message = v.replace(/ +$/, '')), false))));
+}
+
 export function viewGeneral(main) {
     const g = app.codeplug.general;
     const info = app.radio ? [
@@ -117,6 +144,7 @@ export function viewGeneral(main) {
                     field(t('dmrId'), valueInput(g.dmrId, (v) => (g.dmrId = v), intRange(0, 16777215))),
                     field(t('nxdnId'), valueInput(g.nxdnId || '', (v) => (g.nxdnId = v || 0),
                         (s) => (s === '' ? 0 : intRange(1, 65535)(s)), (v) => v || ''), {help: 'helpNxdnId'}))),
+            dstarCard(),
             bootImageCard(),
             el('div', {class: 'card form-card'},
                 el('h3', {class: 'card-title'}, t('radioInfo')),
