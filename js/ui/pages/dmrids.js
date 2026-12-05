@@ -5,7 +5,7 @@ import * as ODDB from '../../codeplug/oddb.js';
 import {t} from '../../i18n.js';
 import {icon} from '../../icons.js';
 import {$, button, el, field, pageHead, pickFiles, progress, status, toast} from '../dom.js';
-import {app, online, render, setConnected} from '../state.js';
+import {app, linkFree, online, render, setConnected} from '../state.js';
 
 /* ---- the DMR ID database (not in the codeplug: written to the radio on its own) ---- */
 
@@ -124,7 +124,7 @@ async function writeOldFormat(plan) {
 }
 
 async function writeDmrIds() {
-    if (!online() || !dmrDb || dmrIdBusy) {
+    if (!online() || !dmrDb || dmrIdBusy || !linkFree()) {
         return;
     }
     dmrIdBusy = true;

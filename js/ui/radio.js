@@ -10,7 +10,7 @@ import {t} from '../i18n.js';
 import {radioBaud, RadioLink, SPEED_MAX, SPEED_MIN, SPEED_SETTING_KEY} from '../radio/link.js';
 import {$, dialog, el, progress, status, toast} from './dom.js';
 import {fetchTles, loadTleCatalog, refreshOrbits, satAgeDays} from './pages/satellites.js';
-import {app, online, render, setConnected, showRadio} from './state.js';
+import {app, beginTransfer, endTransfer, online, render, setConnected, showRadio} from './state.js';
 
 /* ---- the radio ---- */
 
@@ -171,9 +171,13 @@ async function radioNow() {
 }
 
 export async function readRadio() {
-    status(t('reading'));
+    if (!online() || !beginTransfer()) {
+        return;
+    }
     try {
+        status(t('reading'));
         await app.link.saveSettings();
+        app.link.forget(); // before the speed probe, whose CRC replies count
         await fixedSpeedUp();
         const img = await readImage(); // packed: about a second, no speed change needed
         await app.link.speedDown();
@@ -194,6 +198,7 @@ export async function readRadio() {
     } finally {
         progress(0, 0);
         await speedBack();
+        endTransfer();
     }
 }
 
@@ -210,6 +215,9 @@ async function speedBack() {
 
 // The radio's regions as they are, our ranges replaced, the sectors that differ written; then the radio restarts
 export async function writeRadio() {
+    if (!online() || !beginTransfer()) {
+        return;
+    }
     try {
         const report = validateCodeplug(app.codeplug); // what isn't there, frequencies the radio can't use: reviewed
         if (report.errors.length || report.warnings.length) {
@@ -246,6 +254,7 @@ export async function writeRadio() {
         }
         status(t('reading'));
         await app.link.saveSettings(); // the settings in the flash as the radio has them; nothing left to save at restart
+        app.link.forget(); // before the speed probe, whose CRC replies count
         await fixedSpeedUp();
         const onRadio = await radioNow();
         const target = Uint8Array.from(onRadio);
@@ -309,7 +318,12 @@ export async function writeRadio() {
         status(t('writing'));
         for (let i = 0; i < sectors.length; i++) {
             const a = sectors[i] * L.SECTOR;
-            await app.link.writeSector(sectors[i], target.subarray(a, a + L.SECTOR));
+            const data = target.subarray(a, a + L.SECTOR);
+            if (app.link.crcs) { // read back with its CRC: a byte garbled on the cable would be written unseen
+                await app.link.writeVerifiedSector(sectors[i], data);
+            } else { // no 'D' 'K' answered (radioNow asked): a firmware before 0.4.0
+                await app.link.writeSector(sectors[i], data);
+            }
             progress(i + 1, sectors.length);
         }
         app.radioImage = target; // what the radio has now
@@ -325,6 +339,7 @@ export async function writeRadio() {
         await speedBack();
     } finally {
         progress(0, 0);
+        endTransfer();
     }
 }
 

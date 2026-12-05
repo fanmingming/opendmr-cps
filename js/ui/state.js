@@ -3,7 +3,7 @@
 
 import {Codeplug} from '../codeplug/codeplug.js';
 import {t} from '../i18n.js';
-import {$, el, fitTopbar, status} from './dom.js';
+import {$, el, fitTopbar, status, toast} from './dom.js';
 
 export const app = {
     codeplug: new Codeplug(),
@@ -16,6 +16,7 @@ export const app = {
     radioLangs: null, // what the radio has: {slots: [header or null] x 8, fonts: [directory entries]}; null: not read
     rxLog: null, // the last status
     tleCatalog: null,
+    busy: false, // a codeplug read or write is running (beginTransfer())
 };
 
 // The start of a file name: the codeplug's callsign, else the given word
@@ -70,12 +71,46 @@ export function online() {
     return !!(app.link?.connected && !app.link.suspended && app.radio);
 }
 
+// One codeplug transfer at a time: two would take each other's replies, and a write sends app.codeplug as it is when
+// it reads it, so New, Open and Import CSV wait too; the other transfers check it (linkFree()).
+export function linkFree() { // false: a codeplug transfer runs (the user is told)
+    if (app.busy) {
+        toast(t('flBusy'));
+        return false;
+    }
+    return true;
+}
+
+export function beginTransfer() {
+    if (!linkFree()) {
+        return false;
+    }
+    app.busy = true;
+    transferButtons();
+    return true;
+}
+
+export function endTransfer() {
+    app.busy = false;
+    transferButtons();
+    if ((app.tab === 'languages' && !app.radioLangs) || (app.tab === 'debug' && !app.rxLog)) {
+        render(); // the read the page makes when shown, skipped while the transfer ran
+    }
+}
+
+function transferButtons() {
+    $('btnRead').disabled = !online() || app.busy;
+    $('btnWrite').disabled = !online() || app.busy;
+    for (const id of ['btnNew', 'btnOpen', 'btnCsvImport']) {
+        $(id).disabled = app.busy;
+    }
+}
+
 export function setConnected(on) {
     const b = $('btnConnect');
     b.querySelector('span').dataset.i18n = on ? 'disconnect' : 'connect';
     b.querySelector('span').textContent = t(on ? 'disconnect' : 'connect');
-    $('btnRead').disabled = !online();
-    $('btnWrite').disabled = !online();
+    transferButtons();
     $('linkDot').classList.toggle('on', on);
     fitTopbar(); // Disconnect is longer than Connect
     if (!on) {

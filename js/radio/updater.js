@@ -346,6 +346,14 @@ export class Updater {
             this.s.clear();
             let ok = true;
             for (const [address, value] of writes) {
+                // the firmware's command line (OpenDMR docs/cli.md); a firmware before it: the debug write 'D' 'V'
+                const line = new TextEncoder().encode(`mem set 0x${address.toString(16)} 4 0x${value.toString(16)}`);
+                await sleep(50);
+                this.s.clear(); // the last reply's rest
+                await this.s.write(concat(u8(0x44), u8(0x74), u8(line.length >> 8), u8(line.length & 0xFF), line));
+                if (await this.s.until(new TextEncoder().encode('Dt'), 300)) {
+                    continue;
+                }
                 await this.s.write(concat(u8(0x44), u8(0x56), u32(address), u8(4), u32(value))); // 'DV'
                 if (!(await this.s.until(new TextEncoder().encode('DV'), 300))) {
                     ok = false;

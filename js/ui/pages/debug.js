@@ -5,7 +5,7 @@ import {t} from '../../i18n.js';
 import {icon} from '../../icons.js';
 import {VERSION} from '../../version.js';
 import {dialog, download, el, pageHead, progress, status, timeStamp, toast} from '../dom.js';
-import {app, fileStem, online, render} from '../state.js';
+import {app, fileStem, linkFree, online, render} from '../state.js';
 
 /* ---- debug: the radio's receive log (OpenDMR src/services/rx_log.h) ---- */
 
@@ -83,7 +83,7 @@ function rxLogError(e) {
 }
 
 async function rxLogDo(op, arg = null) {
-    if (!online() || rxLogBusy) {
+    if (!online() || rxLogBusy || !linkFree()) {
         return;
     }
     rxLogBusy = true;
@@ -108,6 +108,10 @@ async function rxLogClear() {
     // the erase takes a while (up to about 10 s)
     for (let i = 0; i < 60 && app.rxLog?.state === 3; i++) {
         await wait(500);
+        if (app.busy) { // a codeplug transfer: asked after it
+            i--;
+            continue;
+        }
         await rxLogDo('s');
     }
 }
@@ -116,7 +120,7 @@ async function rxLogClear() {
 // The file: RX_LOG_FILE, the JSON length (u32 LE), JSON, then each sector oldest first: its length (u16 LE) and its
 // bytes up to its last record (no 0xFF)
 async function rxLogExport() {
-    if (!online() || rxLogBusy) {
+    if (!online() || rxLogBusy || !linkFree()) {
         return;
     }
     rxLogBusy = true;
@@ -181,7 +185,7 @@ async function rxLogExport() {
 // The radio's debug log (OpenDMR debug_log.h: lines where something failed), read and saved as a text file to
 // attach to an issue
 async function debugLogSave() {
-    if (!online() || rxLogBusy) {
+    if (!online() || rxLogBusy || !linkFree()) {
         return;
     }
     rxLogBusy = true;
@@ -247,7 +251,7 @@ export function viewDebug(main) {
                     el('button', {disabled: off, onclick: rxLogClear}, icon('trash'), t('rxLogClear'))),
                 connected ? null : el('p', {class: 'muted'}, t('idConnectFirst')),
                 el('p', {class: 'muted id-hint'}, t('rxLogHow')))));
-    if (connected && !st && !rxLogBusy) {
+    if (connected && !st && !rxLogBusy && !app.busy) {
         rxLogDo('s');
     }
 }

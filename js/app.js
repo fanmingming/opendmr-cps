@@ -22,7 +22,7 @@ import {viewSatellites} from './ui/pages/satellites.js';
 import {viewSms} from './ui/pages/sms.js';
 import {viewThemes} from './ui/pages/themes.js';
 import {connect, readRadio, refreshRadio, speedSelect, speedTitle, writeRadio} from './ui/radio.js';
-import {app, setConnected, setHooks} from './ui/state.js';
+import {app, linkFree, setConnected, setHooks} from './ui/state.js';
 
 /* ---- shared ---- */
 
@@ -68,8 +68,8 @@ async function flasherGiveBack() {
 }
 
 const flasherView = createFlasher({
-    el, pageHead, toast, status, progress, getLink: () => app.link, getRadio: () => app.radio, giveBack: flasherGiveBack,
-    rerender: () => render(),
+    el, pageHead, toast, status, progress, getLink: () => app.link, getRadio: () => app.radio, linkBusy: () => app.busy,
+    giveBack: flasherGiveBack, rerender: () => render(),
 });
 
 /* ---- start ---- */
@@ -104,6 +104,9 @@ function init() {
         e.target.value = '';
     });
     $('btnNew').addEventListener('click', () => {
+        if (!linkFree()) {
+            return;
+        }
         app.codeplug = new Codeplug();
         app.selectedChannel = null;
         render();

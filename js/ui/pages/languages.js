@@ -5,7 +5,7 @@ import * as ODDB from '../../codeplug/oddb.js';
 import {t} from '../../i18n.js';
 import {icon} from '../../icons.js';
 import {$, button, check, el, iconButton, pageHead, pickFiles, progress, status, toast} from '../dom.js';
-import {app, online, render, setConnected} from '../state.js';
+import {app, linkFree, online, render, setConnected} from '../state.js';
 
 /* ---- the radio's interface languages and fonts (OpenDMR docs/i18n.md) ---- */
 
@@ -61,7 +61,7 @@ async function readRadioLangs() {
 }
 
 async function refreshRadioLangs() {
-    if (!online() || langBusy) {
+    if (!online() || langBusy || !linkFree()) {
         return;
     }
     langBusy = true;
@@ -109,7 +109,7 @@ async function writeSectors(address, data, done, total) {
 }
 
 async function writeLanguages() {
-    if (!online() || langBusy || !langSet) {
+    if (!online() || langBusy || !langSet || !linkFree()) {
         return;
     }
     const chosen = langSet.languages.filter((l) => l.ticked && !l.errors.length);
@@ -216,7 +216,7 @@ async function writeLanguages() {
 }
 
 async function deleteFromRadio(kind, what) {
-    if (!online() || langBusy || !window.confirm(t('langDeleteAsk').replace('{name}', what))) {
+    if (!online() || langBusy || !linkFree() || !window.confirm(t('langDeleteAsk').replace('{name}', what))) {
         return;
     }
     langBusy = true;
@@ -245,7 +245,7 @@ export function viewLanguages(main) {
     if (!langSet) {
         langSet = loadLangFiles({}); // the user chooses the languages folder of opendmr-languages
     }
-    if (online() && !app.radioLangs && !langBusy) {
+    if (online() && !app.radioLangs && !langBusy && !app.busy) {
         refreshRadioLangs();
     }
     const fontState = (name) => {
@@ -309,7 +309,9 @@ export function viewLanguages(main) {
                 el('h3', {class: 'card-title'}, t('langInRadio')),
                 inRadio,
                 online() ? button(t('langReadRadio'), 'download', () => {
-                    app.radioLangs = null;
-                    refreshRadioLangs();
+                    if (!langBusy && linkFree()) {
+                        app.radioLangs = null;
+                        refreshRadioLangs();
+                    }
                 }, 'ghost') : null)));
 }

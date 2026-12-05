@@ -38,6 +38,12 @@ export function validateCodeplug(cp) {
         }
     }
 
+    for (const vfo of cp.vfos ?? []) { // the VFOs transmit to their contact too
+        if (['DMR', 'P25', 'NXDN'].includes(vfo.mode) && vfo.contact && !contacts.has(vfo.contact)) {
+            errors.push(issue('checkMissingContact', {name: `VFO ${'AB'[vfo.vfo] ?? ''}`.trim()}));
+        }
+    }
+
     const channelNumbers = new Set(channels.map((ch) => ch.number));
     for (const zone of cp.zones ?? []) {
         for (const number of zone.channels) {

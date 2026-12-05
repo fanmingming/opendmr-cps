@@ -1,5 +1,24 @@
 # Changelog / 版本记录
 
+## 0.14.1 (2026-12-05)
+
+Goes with OpenDMR 0.12.0: use this one to update a radio to OpenDMR 0.12.0. 配合 OpenDMR 0.12.0：把电台升级到 OpenDMR
+0.12.0 请用这一版。
+
+- Flasher ([#65](https://github.com/va3bpf/opendmr-cps/pull/65)): after an update, the watchdog is turned off on the
+  firmware's new cable command line (OpenDMR 0.12.0), and as before for an older firmware. With CPS 0.14.0 an update to
+  OpenDMR 0.12.0 is written but ends with "the radio did not come back" (power it off and on).
+  刷机：升级完成后，用固件新的数据线命令行关看门狗（OpenDMR 0.12.0），旧固件仍按原来的方式。用 CPS 0.14.0 升级到 OpenDMR
+  0.12.0 时固件能写进去，但最后会报"电台没回来"（关机再开即可）。
+- Reads and writes checked with the radio's sector CRCs ([#55](https://github.com/va3bpf/opendmr-cps/pull/55), in
+  [#64](https://github.com/va3bpf/opendmr-cps/pull/64)): a byte garbled on the cable is read again or written again.
+  读写用电台的扇区 CRC 校验：线上错了的字节会重读或重写。
+- One codeplug read or write at a time ([#53](https://github.com/va3bpf/opendmr-cps/pull/53)); VFOs follow deleted or
+  replaced contacts and TG lists ([#52](https://github.com/va3bpf/opendmr-cps/pull/52)); CSV import reports names
+  several records share ([#54](https://github.com/va3bpf/opendmr-cps/pull/54)) and clears DCS codes the radio can't send
+  ([#61](https://github.com/va3bpf/opendmr-cps/pull/61)). Thanks Jamyn.
+  同一时间只进行一个读写；删除或替换联系人、TG 列表时 VFO 的引用也跟着改；CSV 导入时提示重名记录，并清掉电台发不出的 DCS 码。感谢 Jamyn。
+
 ## 0.14.0 (2026-12-04)
 
 Goes with OpenDMR 0.11.0. 配合 OpenDMR 0.11.0。

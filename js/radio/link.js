@@ -66,6 +66,7 @@ export class RadioLink {
         this.reader = null;
         this.buffer = [];
         this.waiter = null;
+        this.checks = new WeakMap(); // an image: {unchecked, failed} sectors of it (readCheckedSector)
     }
 
     static supported() {
@@ -142,7 +143,15 @@ export class RadioLink {
         this.baud = BAUD;
         this.buffer = [];
         this.suspended = false;
+        this.forget(); // the firmware may have changed meanwhile
         this.reading = this.readLoop();
+    }
+
+    // What the radio answers ('D' 'K': crcs, 'D' 'Z': packs) learnt again: at a transfer's start, as another radio
+    // may be on the port now
+    forget() {
+        this.crcs = undefined;
+        this.packs = undefined;
     }
 
     // Reads until the link stops it (close, reopen, suspend). A break or framing error (the radio switched off: its
@@ -228,7 +237,7 @@ export class RadioLink {
     }
 
     // Window bytes [start, end) into img; progress(done, total)
-    // length bytes at address packed by the radio ('D' 'Z', firmware 0.4.0: runs of a byte sent as one), unpacked;
+    // length bytes at address packed by the radio ('D' 'Z', firmware 0.5.0: runs of a byte sent as one), unpacked;
     // null: it did not fit the reply (fewer bytes then); throws 'refused' for a firmware without it
     async readPacked(address, length) {
         for (let attempt = 0; ; attempt++) {
@@ -274,7 +283,7 @@ export class RadioLink {
     }
 
     // The window sector at address, packed (1 KB at a time when it does not pack small enough); throws 'refused' for
-    // a firmware before 0.4.0
+    // a firmware before 0.5.0
     async readSector(address) {
         let data = await this.readPacked(address, SECTOR);
         if (!data) {
@@ -286,39 +295,93 @@ export class RadioLink {
         return data;
     }
 
-    // Window bytes [start, end) into img, packed sector by sector when the radio can (then 1 KB at a time where a
-    // sector does not pack small enough), else as they are; progress(done, total)
+    // The window sector at address (read(address): its bytes), read again while it differs from the radio's CRC of
+    // it ('D' 'K'): a reply carries no checksum, and a byte garbled on the cable still unpacks to 4 KB. Three reads at
+    // most; unchecked when its 'D' 'K' is refused (a firmware before 0.4.0) and none for it was lost or differed
+    // while reading img, and read again into img by recheck() if one is answered later (garbled requests then)
+    async readCheckedSector(img, address, read = (a) => this.readSector(a)) {
+        if (!this.checks.has(img)) {
+            this.checks.set(img, {unchecked: new Set(), failed: new Set()});
+        }
+        const marks = this.checks.get(img);
+        for (let attempt = 1; ; attempt++) {
+            const data = await read(address);
+            const {crc, refused} = await this.crcReply(address);
+            if (crc === crc32(data)) {
+                marks.unchecked.delete(address);
+                return data;
+            }
+            if (refused && !marks.failed.has(address)) {
+                marks.unchecked.add(address);
+                return data;
+            }
+            marks.failed.add(address);
+            if (attempt >= 3) {
+                const why = (crc === null) ? 'no CRC reply' : 'read back different';
+                throw new Error(`sector 0x${address.toString(16)}: ${why}`);
+            }
+        }
+    }
+
+    // Window bytes [start, end) into img, packed sector by sector and checked when the radio can (then 1 KB at a time
+    // where a sector does not pack small enough), else as they are; progress(done, total)
     async readRegion(img, start, end, progress, doneBefore, total) {
         if (this.packs !== false && (start % SECTOR) === 0 && (end % SECTOR) === 0) {
             try {
                 for (let at = start; at < end; at += SECTOR) {
-                    img.set(await this.readSector(at), at);
+                    img.set(await this.readCheckedSector(img, at), at);
                     progress?.(doneBefore + (at + SECTOR - start), total);
                 }
                 this.packs = true;
+                await this.recheck(img);
                 return;
             } catch (e) {
                 if (e.message !== 'refused' || this.packs === true) {
                     throw e;
                 }
-                this.packs = false; // a firmware before 0.4.0: as they are
+                this.packs = false; // a firmware before 0.5.0: as they are
             }
         }
-        for (let at = start; at < end; at += READ_CHUNK) {
-            const n = Math.min(READ_CHUNK, end - at);
-            let data;
+        const plain = async (at, n) => {
             for (let attempt = 0; ; attempt++) {
                 try {
-                    data = await this.read(AREA_FLASH, at, n);
-                    break;
+                    return await this.read(AREA_FLASH, at, n);
                 } catch (e) {
                     if (attempt >= 2) {
                         throw e;
                     }
                 }
             }
-            img.set(data, at);
+        };
+        if ((start % SECTOR) === 0 && (end % SECTOR) === 0) { // whole sectors: checked (0.4.0 has 'D' 'K', not 'D' 'Z')
+            const sector = async (a) => {
+                const data = new Uint8Array(SECTOR);
+                for (let k = 0; k < SECTOR; k += READ_CHUNK) {
+                    data.set(await plain(a + k, READ_CHUNK), k);
+                }
+                return data;
+            };
+            for (let at = start; at < end; at += SECTOR) {
+                img.set(await this.readCheckedSector(img, at, sector), at);
+                progress?.(doneBefore + (at + SECTOR - start), total);
+            }
+            await this.recheck(img);
+            return;
+        }
+        for (let at = start; at < end; at += READ_CHUNK) {
+            const n = Math.min(READ_CHUNK, end - at);
+            img.set(await plain(at, n), at);
             progress?.(doneBefore + (at + n - start), total);
+        }
+    }
+
+    // The sectors read unchecked into img, read again checked once the radio has answered a 'D' 'K'
+    async recheck(img) {
+        const unchecked = this.checks.get(img)?.unchecked ?? new Set();
+        while (this.crcs && unchecked.size) {
+            const [at] = unchecked;
+            unchecked.delete(at);
+            await this.readRegion(img, at, at + SECTOR);
         }
     }
 
@@ -356,9 +419,12 @@ export class RadioLink {
     }
 
     // A failed write or CRC mismatch invalidates the whole sector transaction.
-    // Start it again at a lower speed (auto; a speed chosen by the user: the same one, three times at most), including
-    // a fresh prepare and read-back CRC.
+    // Start it again at a lower speed (auto; a speed chosen by the user, or 115200 with none slower: the same one,
+    // three times at most), including a fresh prepare and read-back CRC.
     async writeVerifiedSector(sector, data, onSpeedChange, raw = false) {
+        if (!raw && IGNORED_SECTORS.includes(sector)) { // writeSector leaves it as it is
+            return;
+        }
         const address = sector * SECTOR;
         const expected = crc32(data);
         let failures = 0;
@@ -372,16 +438,17 @@ export class RadioLink {
                 }
                 return;
             } catch (e) {
-                const fixed = this.fixedSpeed() !== null;
+                const same = (this.fixedSpeed() !== null) || (previous <= BAUD);
                 failures += 1;
-                if (previous <= BAUD || !this.connected || (fixed && failures >= 3)) {
+                if (!this.connected || (same && failures >= 3)) {
                     throw new Error(`sector 0x${address.toString(16)}: ${e.message}`, {cause: e});
                 }
                 await sleep(REQUEST_LOST_MS); // a request cut short on the cable: the radio drops it (OpenDMR 0.8.2)
-                if (fixed) {
+                if (same) {
                     continue;
                 }
                 await this.speedDown();
+                failures = 0; // three tries at 115200 too
                 const baud = await this.speedUp(raw ? 0 : address, false, previous);
                 if (baud === BAUD) {
                     try {
@@ -397,22 +464,36 @@ export class RadioLink {
 
     // The radio's CRC-32 of the window's sector at address ('D' 'K'); null: no answer (a firmware before 0.4.0)
     async sectorCrc(address, attempts = 3, raw = false) {
+        return (await this.crcReply(address, attempts, raw)).crc;
+    }
+
+    // {crc, refused}; refused: every attempt refused while no 'D' 'K' of the window has been answered (crcs).
+    // A firmware before 0.4.0 refuses them all; a request garbled on the cable is refused too
+    async crcReply(address, attempts = 3, raw = false) {
         const a = raw ? ((address | RAW_CRC) >>> 0) : address;
+        let refusals = 0;
         for (let i = 0; i < attempts; i++) {
             try {
                 await this.send([0x44, 0x4B, (a >>> 24) & 0xFF, (a >>> 16) & 0xFF, (a >>> 8) & 0xFF, a & 0xFF]);
                 const r = await this.receive(6, true, 500);
                 if (r[0] === 0x44 && r[1] === 0x4B) {
-                    return ((r[2] << 24) | (r[3] << 16) | (r[4] << 8) | r[5]) >>> 0;
+                    if (!raw) {
+                        this.crcs = true; // the radio has 'D' 'K': a refusal later is a failure
+                    }
+                    return {crc: ((r[2] << 24) | (r[3] << 16) | (r[4] << 8) | r[5]) >>> 0, refused: false};
                 }
             } catch (e) {
                 if (e.message === 'refused') {
-                    return null;
+                    if (raw) {
+                        return {crc: null, refused: true};
+                    }
+                    refusals++;
+                    continue; // its reply came: asked again at once
                 }
             }
             await sleep(100);
         }
-        return null;
+        return {crc: null, refused: !this.crcs && (refusals === attempts)};
     }
 
     // The cable's speed the user chose (the toolbar sets RadioLink.speed): null for auto, else that baud rate for every

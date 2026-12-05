@@ -196,7 +196,7 @@ function removeChannels(list) {
     }
 }
 
-// Contacts deleted, and taken out of the TG lists and the channels
+// Contacts deleted, and taken out of the TG lists, the channels and the VFOs
 export function removeContacts(list) {
     const gone = new Set(list);
     const indexes = new Set(list.map((c) => c.index));
@@ -204,7 +204,7 @@ export function removeContacts(list) {
     for (const g of app.codeplug.rxGroups) {
         g.contacts = g.contacts.filter((i) => !indexes.has(i));
     }
-    for (const ch of app.codeplug.channels) {
+    for (const ch of [...app.codeplug.channels, ...app.codeplug.vfos]) {
         if (indexes.has(ch.contact)) {
             ch.contact = 0;
         }

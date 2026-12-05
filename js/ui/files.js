@@ -7,7 +7,7 @@ import {isZip, makeZip, readZip} from '../codeplug/zip.js';
 import {t} from '../i18n.js';
 import {dialog, download, el, toast} from './dom.js';
 import {storeCodeplug} from './radio.js';
-import {app, fileStem, render} from './state.js';
+import {app, fileStem, linkFree, render} from './state.js';
 
 const FILE_MAGIC = 'OPENDMR-CPS 1\n'; // our codeplug file: this line, then the window image (layout.js IMAGE_SIZE)
 
@@ -25,6 +25,9 @@ export async function openFile(file) {
     const head = new TextEncoder().encode(FILE_MAGIC);
     if ((data.length !== head.length + L.IMAGE_SIZE) || !head.every((v, i) => data[i] === v)) {
         toast(t('badFile'));
+        return;
+    }
+    if (!linkFree()) { // a transfer started while the file was read
         return;
     }
     app.codeplug = new Codeplug(data.slice(head.length));
@@ -69,6 +72,9 @@ export async function importCsv(fileList) {
         el('p', {class: 'muted'}, t('csvAppendHelp'))),
     [[t('cancel'), null, 'ghost'], [t('csvAppend'), 'append'], [t('csvReplace'), 'replace', 'primary']]);
     if (!mode) {
+        return;
+    }
+    if (!linkFree()) { // a transfer started meanwhile
         return;
     }
     const report = CSV.importCsv(app.codeplug, files, {replace: mode === 'replace', newChannel: (n) => {

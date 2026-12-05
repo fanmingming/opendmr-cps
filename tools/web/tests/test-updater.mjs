@@ -23,7 +23,10 @@ function concat(...parts) {
 }
 
 class SimRadio {
-    constructor() {
+    // old: a firmware before the command line ('D' 't' answered '-', the watchdog written by 'D' 'V')
+    constructor(old = false) {
+        this.old = old;
+        this.watchdog = {Dt: 0, DV: 0}; // the watchdog writes taken, by kind
         this.flash = new Uint8Array(1 << 20).fill(0xFF); // the program flash
         this.state = 'firmware'; // firmware | update
         this.divisor = null;
@@ -73,8 +76,24 @@ class SimRadio {
                 this.push(new TextEncoder().encode('UPD1'));
                 return 1;
             }
+            if (b[0] === 0x44 && b[1] === 0x74) { // 'D' 't' length(2) line: the command line
+                const n = (b[2] << 8) | b[3];
+                if (this.old) {
+                    this.push(new TextEncoder().encode('-'));
+                } else {
+                    const line = new TextDecoder().decode(b.subarray(4, 4 + n));
+                    if (!/^mem set 0x[0-9a-f]+ 4 0x[0-9a-f]+$/.test(line)) {
+                        throw new Error('sim: command line got ' + line);
+                    }
+                    const text = new TextEncoder().encode('value=0x0\n');
+                    this.push(concat(new TextEncoder().encode('Dt'), new Uint8Array([0, text.length]), text));
+                    this.watchdog.Dt++;
+                }
+                return 4 + n;
+            }
             if (b[0] === 0x44 && b[1] === 0x56) { // 'DV'
                 this.push(new TextEncoder().encode('DV'));
+                this.watchdog.DV++;
                 return 11;
             }
             throw new Error('sim: firmware got ' +
@@ -189,9 +208,6 @@ class FakePort {
     }
 }
 
-const radio = new SimRadio();
-const port = new FakePort(radio);
-const updater = new Updater(port);
 
 const image = new Uint8Array(128 * 4096).fill(0x11); // 512 KB: past 0x489F8
 image.set(new TextEncoder().encode('DM32-SERIAL-UPDATE-LOADER-1'), 0x489F8); // where 0.6.1 has it, not near the start
@@ -210,12 +226,23 @@ if (!refused) {
 }
 console.log('image', prepared.length, 'bytes,', prepared.length / 4096, 'sectors');
 
-await updater.open();
-await updater.writeImage(prepared, null);
-await updater.close();
+// An update on today's firmware (the watchdog by the command line), then on one before it ('D' 'V')
+let ok = true;
+for (const old of [false, true]) {
+    const radio = new SimRadio(old);
+    const updater = new Updater(new FakePort(radio));
 
-const ok = radio.restarted && radio.wrote === prepared.length / 4096 &&
-    crc32(radio.flash.subarray(0, prepared.length)) === crc32(prepared);
-console.log('wrote', radio.wrote, 'sectors, restarted:', radio.restarted);
+    await updater.open();
+    await updater.writeImage(prepared, null);
+    await updater.close();
+
+    const wrote = radio.restarted && radio.wrote === prepared.length / 4096 &&
+        crc32(radio.flash.subarray(0, prepared.length)) === crc32(prepared);
+    const watchdog = old ? (radio.watchdog.DV === 4 && radio.watchdog.Dt === 0) :
+        (radio.watchdog.Dt === 4 && radio.watchdog.DV === 0);
+    console.log(old ? 'older firmware:' : 'firmware:', 'wrote', radio.wrote, 'sectors, restarted:', radio.restarted,
+        'watchdog writes', JSON.stringify(radio.watchdog));
+    ok = ok && wrote && watchdog;
+}
 console.log(ok ? 'UPDATER OK' : 'UPDATER FAILED');
 process.exit(ok ? 0 : 1);
