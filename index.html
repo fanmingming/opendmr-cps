@@ -6655,6 +6655,7 @@ class RadioLink {
         this.reader = null;
         this.buffer = [];
         this.waiter = null;
+        this.checks = new WeakMap(); // an image: {unchecked, failed} sectors of it (readCheckedSector)
     }
 
     static supported() {
@@ -6731,7 +6732,15 @@ class RadioLink {
         this.baud = BAUD;
         this.buffer = [];
         this.suspended = false;
+        this.forget(); // the firmware may have changed meanwhile
         this.reading = this.readLoop();
+    }
+
+    // What the radio answers ('D' 'K': crcs, 'D' 'Z': packs) learnt again: at a transfer's start, as another radio
+    // may be on the port now
+    forget() {
+        this.crcs = undefined;
+        this.packs = undefined;
     }
 
     // Reads until the link stops it (close, reopen, suspend). A break or framing error (the radio switched off: its
@@ -6817,7 +6826,7 @@ class RadioLink {
     }
 
     // Window bytes [start, end) into img; progress(done, total)
-    // length bytes at address packed by the radio ('D' 'Z', firmware 0.4.0: runs of a byte sent as one), unpacked;
+    // length bytes at address packed by the radio ('D' 'Z', firmware 0.5.0: runs of a byte sent as one), unpacked;
     // null: it did not fit the reply (fewer bytes then); throws 'refused' for a firmware without it
     async readPacked(address, length) {
         for (let attempt = 0; ; attempt++) {
@@ -6863,7 +6872,7 @@ class RadioLink {
     }
 
     // The window sector at address, packed (1 KB at a time when it does not pack small enough); throws 'refused' for
-    // a firmware before 0.4.0
+    // a firmware before 0.5.0
     async readSector(address) {
         let data = await this.readPacked(address, SECTOR);
         if (!data) {
@@ -6875,39 +6884,93 @@ class RadioLink {
         return data;
     }
 
-    // Window bytes [start, end) into img, packed sector by sector when the radio can (then 1 KB at a time where a
-    // sector does not pack small enough), else as they are; progress(done, total)
+    // The window sector at address (read(address): its bytes), read again while it differs from the radio's CRC of
+    // it ('D' 'K'): a reply carries no checksum, and a byte garbled on the cable still unpacks to 4 KB. Three reads at
+    // most; unchecked when its 'D' 'K' is refused (a firmware before 0.4.0) and none for it was lost or differed
+    // while reading img, and read again into img by recheck() if one is answered later (garbled requests then)
+    async readCheckedSector(img, address, read = (a) => this.readSector(a)) {
+        if (!this.checks.has(img)) {
+            this.checks.set(img, {unchecked: new Set(), failed: new Set()});
+        }
+        const marks = this.checks.get(img);
+        for (let attempt = 1; ; attempt++) {
+            const data = await read(address);
+            const {crc, refused} = await this.crcReply(address);
+            if (crc === crc32(data)) {
+                marks.unchecked.delete(address);
+                return data;
+            }
+            if (refused && !marks.failed.has(address)) {
+                marks.unchecked.add(address);
+                return data;
+            }
+            marks.failed.add(address);
+            if (attempt >= 3) {
+                const why = (crc === null) ? 'no CRC reply' : 'read back different';
+                throw new Error(`sector 0x${address.toString(16)}: ${why}`);
+            }
+        }
+    }
+
+    // Window bytes [start, end) into img, packed sector by sector and checked when the radio can (then 1 KB at a time
+    // where a sector does not pack small enough), else as they are; progress(done, total)
     async readRegion(img, start, end, progress, doneBefore, total) {
         if (this.packs !== false && (start % SECTOR) === 0 && (end % SECTOR) === 0) {
             try {
                 for (let at = start; at < end; at += SECTOR) {
-                    img.set(await this.readSector(at), at);
+                    img.set(await this.readCheckedSector(img, at), at);
                     progress?.(doneBefore + (at + SECTOR - start), total);
                 }
                 this.packs = true;
+                await this.recheck(img);
                 return;
             } catch (e) {
                 if (e.message !== 'refused' || this.packs === true) {
                     throw e;
                 }
-                this.packs = false; // a firmware before 0.4.0: as they are
+                this.packs = false; // a firmware before 0.5.0: as they are
             }
         }
-        for (let at = start; at < end; at += READ_CHUNK) {
-            const n = Math.min(READ_CHUNK, end - at);
-            let data;
+        const plain = async (at, n) => {
             for (let attempt = 0; ; attempt++) {
                 try {
-                    data = await this.read(AREA_FLASH, at, n);
-                    break;
+                    return await this.read(AREA_FLASH, at, n);
                 } catch (e) {
                     if (attempt >= 2) {
                         throw e;
                     }
                 }
             }
-            img.set(data, at);
+        };
+        if ((start % SECTOR) === 0 && (end % SECTOR) === 0) { // whole sectors: checked (0.4.0 has 'D' 'K', not 'D' 'Z')
+            const sector = async (a) => {
+                const data = new Uint8Array(SECTOR);
+                for (let k = 0; k < SECTOR; k += READ_CHUNK) {
+                    data.set(await plain(a + k, READ_CHUNK), k);
+                }
+                return data;
+            };
+            for (let at = start; at < end; at += SECTOR) {
+                img.set(await this.readCheckedSector(img, at, sector), at);
+                progress?.(doneBefore + (at + SECTOR - start), total);
+            }
+            await this.recheck(img);
+            return;
+        }
+        for (let at = start; at < end; at += READ_CHUNK) {
+            const n = Math.min(READ_CHUNK, end - at);
+            img.set(await plain(at, n), at);
             progress?.(doneBefore + (at + n - start), total);
+        }
+    }
+
+    // The sectors read unchecked into img, read again checked once the radio has answered a 'D' 'K'
+    async recheck(img) {
+        const unchecked = this.checks.get(img)?.unchecked ?? new Set();
+        while (this.crcs && unchecked.size) {
+            const [at] = unchecked;
+            unchecked.delete(at);
+            await this.readRegion(img, at, at + SECTOR);
         }
     }
 
@@ -6945,9 +7008,12 @@ class RadioLink {
     }
 
     // A failed write or CRC mismatch invalidates the whole sector transaction.
-    // Start it again at a lower speed (auto; a speed chosen by the user: the same one, three times at most), including
-    // a fresh prepare and read-back CRC.
+    // Start it again at a lower speed (auto; a speed chosen by the user, or 115200 with none slower: the same one,
+    // three times at most), including a fresh prepare and read-back CRC.
     async writeVerifiedSector(sector, data, onSpeedChange, raw = false) {
+        if (!raw && IGNORED_SECTORS.includes(sector)) { // writeSector leaves it as it is
+            return;
+        }
         const address = sector * SECTOR;
         const expected = crc32(data);
         let failures = 0;
@@ -6961,16 +7027,17 @@ class RadioLink {
                 }
                 return;
             } catch (e) {
-                const fixed = this.fixedSpeed() !== null;
+                const same = (this.fixedSpeed() !== null) || (previous <= BAUD);
                 failures += 1;
-                if (previous <= BAUD || !this.connected || (fixed && failures >= 3)) {
+                if (!this.connected || (same && failures >= 3)) {
                     throw new Error(`sector 0x${address.toString(16)}: ${e.message}`, {cause: e});
                 }
                 await sleep(REQUEST_LOST_MS); // a request cut short on the cable: the radio drops it (OpenDMR 0.8.2)
-                if (fixed) {
+                if (same) {
                     continue;
                 }
                 await this.speedDown();
+                failures = 0; // three tries at 115200 too
                 const baud = await this.speedUp(raw ? 0 : address, false, previous);
                 if (baud === BAUD) {
                     try {
@@ -6986,22 +7053,36 @@ class RadioLink {
 
     // The radio's CRC-32 of the window's sector at address ('D' 'K'); null: no answer (a firmware before 0.4.0)
     async sectorCrc(address, attempts = 3, raw = false) {
+        return (await this.crcReply(address, attempts, raw)).crc;
+    }
+
+    // {crc, refused}; refused: every attempt refused while no 'D' 'K' of the window has been answered (crcs).
+    // A firmware before 0.4.0 refuses them all; a request garbled on the cable is refused too
+    async crcReply(address, attempts = 3, raw = false) {
         const a = raw ? ((address | RAW_CRC) >>> 0) : address;
+        let refusals = 0;
         for (let i = 0; i < attempts; i++) {
             try {
                 await this.send([0x44, 0x4B, (a >>> 24) & 0xFF, (a >>> 16) & 0xFF, (a >>> 8) & 0xFF, a & 0xFF]);
                 const r = await this.receive(6, true, 500);
                 if (r[0] === 0x44 && r[1] === 0x4B) {
-                    return ((r[2] << 24) | (r[3] << 16) | (r[4] << 8) | r[5]) >>> 0;
+                    if (!raw) {
+                        this.crcs = true; // the radio has 'D' 'K': a refusal later is a failure
+                    }
+                    return {crc: ((r[2] << 24) | (r[3] << 16) | (r[4] << 8) | r[5]) >>> 0, refused: false};
                 }
             } catch (e) {
                 if (e.message === 'refused') {
-                    return null;
+                    if (raw) {
+                        return {crc: null, refused: true};
+                    }
+                    refusals++;
+                    continue; // its reply came: asked again at once
                 }
             }
             await sleep(100);
         }
-        return null;
+        return {crc: null, refused: !this.crcs && (refusals === attempts)};
     }
 
     // The cable's speed the user chose (the toolbar sets RadioLink.speed): null for auto, else that baud rate for every
@@ -7621,6 +7702,14 @@ class Updater {
             this.s.clear();
             let ok = true;
             for (const [address, value] of writes) {
+                // the firmware's command line (OpenDMR docs/cli.md); a firmware before it: the debug write 'D' 'V'
+                const line = new TextEncoder().encode(`mem set 0x${address.toString(16)} 4 0x${value.toString(16)}`);
+                await sleep(50);
+                this.s.clear(); // the last reply's rest
+                await this.s.write(concat(u8(0x44), u8(0x74), u8(line.length >> 8), u8(line.length & 0xFF), line));
+                if (await this.s.until(new TextEncoder().encode('Dt'), 300)) {
+                    continue;
+                }
                 await this.s.write(concat(u8(0x44), u8(0x56), u32(address), u8(4), u32(value))); // 'DV'
                 if (!(await this.s.until(new TextEncoder().encode('DV'), 300))) {
                     ok = false;
@@ -8210,10 +8299,11 @@ function stamp() {
 
 const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
 
-// deps: {el, pageHead, toast, status, progress, getLink, getRadio, giveBack, rerender}; giveBack(): the port back to
-// the page's link after a step (and what answers on it read again)
+// deps: {el, pageHead, toast, status, progress, getLink, getRadio, linkBusy, giveBack, rerender}; linkBusy(): a
+// codeplug read or write of the page's runs on the link; giveBack(): the port back to the page's link after a step
+// (and what answers on it read again)
 function createFlasher(deps) {
-    const {el, pageHead, toast, status, progress, getLink, getRadio, giveBack, rerender} = deps;
+    const {el, pageHead, toast, status, progress, getLink, getRadio, linkBusy, giveBack, rerender} = deps;
     const state = {
         busy: false,
         task: null,          // the task chosen; null: from the radio (OpenDMR answering: update, else install)
@@ -8355,7 +8445,7 @@ function createFlasher(deps) {
     // The page's connected port (the toolbar's "Connect": one port for the whole page), lent to a step: the link's
     // reader stopped, the port given back when the step ends (and the page drawn again with what answers then)
     function withPort(action, task = null) {
-        if (state.busy) {
+        if (state.busy || linkBusy()) {
             toast(t('flBusy'));
             return;
         }
@@ -8715,7 +8805,7 @@ return {createFlasher};
 // ---- js/version.js ----
 const __version = (() => {
 // The version of this editor (CHANGELOG.md; tagged v<VERSION> in git)
-const VERSION = '0.14.0';
+const VERSION = '0.14.1';
 
 return {VERSION};
 })();
@@ -8992,7 +9082,7 @@ const __codeplug_csv = (() => {
 //     zones and APRS configurations with a name the codeplug has replace that one, the others are added
 // With an error nothing is changed.
 
-const {MODES, POWER_LEVELS, STEPS_HZ, P25_NAC_DEFAULT, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, TA_TX, CALL_TYPES, APRS_CONFIGS_MAX, newAprsConfig, toneFromCodeplug, toneToCodeplug, frequencyValid} = __codeplug_codeplug;
+const {MODES, POWER_LEVELS, STEPS_HZ, P25_NAC_DEFAULT, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, TA_TX, CALL_TYPES, APRS_CONFIGS_MAX, newAprsConfig, toneFromCodeplug, toneToCodeplug, frequencyValid, DCS} = __codeplug_codeplug;
 const L = __codeplug_layout;
 const gb = __gb2312;
 const FILES = {
@@ -9234,7 +9324,8 @@ function coordinate(text, max) {
     return v === 0 ? null : v;
 }
 
-function tone(text) {
+// A DCS code the radio can't send (dcs_word() in trx_fd68xx.c has only its 83) is not set: none, and warn() told
+function tone(text, warn) {
     let t = text.toUpperCase().replace(/\s|HZ$/g, '').replace(',', '.');
     if (t === '' || t === 'NONE' || t === 'OFF') {
         return '';
@@ -9242,11 +9333,17 @@ function tone(text) {
     if (/^D[0-7]{3}$/.test(t)) {
         t += 'N';
     }
+    let v;
     try {
-        return toneFromCodeplug(toneToCodeplug(t));
+        v = toneToCodeplug(t);
     } catch (e) {
         return fail(`"${text}" is not a tone (None, 88.5, D023N, D023I)`);
     }
+    if ((v & 0x8000) && !DCS.includes(v & 0x0FFF)) {
+        warn(`"${text}" is not one of the radio's 83 DCS codes: none set`);
+        return '';
+    }
+    return toneFromCodeplug(v);
 }
 
 function power(text) {
@@ -9344,6 +9441,19 @@ function eachRow(rows, file, report, fn) {
     }
 }
 
+// A file's rows of one name: references and an append's merge go by name
+function sameNames(incoming, file, report) {
+    const count = new Map();
+    for (const e of incoming) {
+        count.set(e.name, (count.get(e.name) ?? 0) + 1);
+    }
+    for (const [name, k] of count) {
+        if (k > 1) {
+            report.warnings.push(`${file}: ${k} rows named "${name}"`);
+        }
+    }
+}
+
 // Entries by name: an entry of the file replaces the one of that name (append), or the list is the file's (replace)
 function mergeByName(old, incoming, replace, key, max) {
     if (replace) {
@@ -9403,6 +9513,25 @@ function importCsv(cp, files, {replace = false, newChannel}) {
         return report;
     }
 
+    // The records a reference by name finds: those of exactly that name, else of any case. More than one: the first
+    // is taken, and (tell) the user told, once for those records: for a file's references, and for the codeplug's
+    // following new lists unless the file replaces the list they are in (that remap is dropped)
+    const byName = (list, name) => {
+        const exact = list.filter((x) => x.name === name);
+        return exact.length ? exact : anyCase(list, name);
+    };
+    const anyCase = (list, name) => list.filter((x) => x.name.toLowerCase() === name.toLowerCase());
+    const told = new Set();
+    const first = (what, name, found, tell, which = 'the first') => {
+        const key = `${what}:${found.map((x) => x.index ?? x.number).join(',')}`;
+        if (tell && found.length > 1 && !told.has(key)) {
+            told.add(key);
+            report.warnings.push(`${found.length} ${what} match "${name}": references to it take ${which}`);
+        }
+        return found[0];
+    };
+    const keep = (table) => !(replace && tables[table]); // the codeplug's list of that table stays
+
     // the old names, to keep references from the lists not imported
     const oldContactName = new Map(cp.contacts.map((c) => [c.index, c.name]));
     const oldGroupName = new Map(cp.rxGroups.map((g) => [g.number, g.name]));
@@ -9438,6 +9567,7 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             c.baud300 = n('Baud rate setting', 0, 1, 0) === 1;
             incoming.push(c);
         });
+        sameNames(incoming, tables.aprs.file, report);
         if (incoming.length > APRS_CONFIGS_MAX && replace) {
             report.warnings.push(`${tables.aprs.file}: ${APRS_CONFIGS_MAX} APRS configurations at most, the others left out`);
         }
@@ -9464,17 +9594,20 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             const timeslot = (ts === '' || ts === 'DISABLED' || ts === 'NONE' || ts === 'OFF') ? 0 : number(ts, 1, 2);
             incoming.push({name, id: number(r.cell('ID'), 1, 16777215), callType, timeslot, raw: null});
         });
+        sameNames(incoming, tables.contacts.file, report);
         contacts = number1(mergeByName(cp.contacts, incoming, replace, 'index', L.CONTACTS_MAX), 'index', L.CONTACTS_MAX);
         report.counts.contacts = incoming.length;
     }
-    const contactIndex = (name) => contacts.find((c) => c.name === name)?.index ??
-        contacts.find((c) => c.name.toLowerCase() === name.toLowerCase())?.index ?? 0;
+    // (tell by default: as for the channels' references, the remap that passes none)
+    const contactIndex = (name, tell = keep('channels')) =>
+        first('contacts', name, byName(contacts, name), tell)?.index ?? 0;
 
     // TG lists
     // the lists kept: when a list they refer to was replaced, their references follow the names
     const newContacts = replace && tables.contacts;
-    const keptContact = (i) => (newContacts ? contactIndex(oldContactName.get(i) ?? '') : i);
-    let rxGroups = cp.rxGroups.map((g) => ({...g, contacts: g.contacts.map(keptContact).filter(Boolean)}));
+    const keptContact = (i, tell) => (newContacts ? contactIndex(oldContactName.get(i) ?? '', tell) : i);
+    let rxGroups = cp.rxGroups.map((g) => ({...g,
+        contacts: g.contacts.map((i) => keptContact(i, keep('tgLists'))).filter(Boolean)}));
     if (tables.tgLists) {
         const incoming = [];
         eachRow(tables.tgLists.rows, tables.tgLists.file, report, (r, ctx) => {
@@ -9484,7 +9617,7 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             }
             const members = [];
             for (const m of r.members('Contact')) {
-                const i = contactIndex(m);
+                const i = contactIndex(m, true);
                 if (!i) {
                     ctx.warn(`contact "${m}" not in the contacts, left out`);
                 } else if (members.length >= L.RX_GROUP_CONTACTS) {
@@ -9495,17 +9628,21 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             }
             incoming.push({name, contacts: members});
         });
+        sameNames(incoming, tables.tgLists.file, report);
         rxGroups = number1(mergeByName(rxGroups, incoming, replace, 'number', L.RX_GROUPS_MAX), 'number', L.RX_GROUPS_MAX);
         report.counts.tgLists = incoming.length;
     }
-    const groupNumber = (name) => rxGroups.find((g) => g.name === name)?.number ??
-        rxGroups.find((g) => g.name.toLowerCase() === name.toLowerCase())?.number ?? 0;
-    const aprsIndex = (name) => aprsConfigs.find((c) => c.name.toLowerCase() === name.toLowerCase())?.index ?? 0;
+    const groupNumber = (name, tell = keep('channels')) =>
+        first('TG lists', name, byName(rxGroups, name), tell)?.number ?? 0;
+    const aprsIndex = (name, tell = keep('channels')) => // any case
+        first('APRS configurations', name, anyCase(aprsConfigs, name), tell)?.index ?? 0;
 
-    // channels
-    let channels = cp.channels.map((ch) => ({...ch, contact: keptContact(ch.contact),
+    // channels and VFOs kept: their references follow the names
+    const kept = (ch) => ({...ch, contact: keptContact(ch.contact),
         rxGroup: (replace && tables.tgLists) ? groupNumber(oldGroupName.get(ch.rxGroup) ?? '') : ch.rxGroup,
-        aprs: (replace && tables.aprs) ? aprsIndex(oldAprsName.get(ch.aprs) ?? '') : ch.aprs}));
+        aprs: (replace && tables.aprs) ? aprsIndex(oldAprsName.get(ch.aprs) ?? '') : ch.aprs});
+    const vfos = cp.vfos.map(kept);
+    let channels = cp.channels.map(kept);
     let imported = [];
     if (tables.channels) {
         const rows = tables.channels.rows;
@@ -9572,7 +9709,7 @@ function importCsv(cp, files, {replace = false, newChannel}) {
                 if (text === '' || text.toLowerCase() === 'none') {
                     return 0;
                 }
-                const v = find(text);
+                const v = find(text, true);
                 if (!v) {
                     ctx.warn(`${what} "${text}" not in the codeplug: none set`);
                 }
@@ -9589,8 +9726,8 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             };
             ch.taTx1 = ta(r.cell('TS1_TA_Tx', 'TS1_TA_Tx ID'));
             ch.taTx2 = ta(r.cell('TS2_TA_Tx ID', 'TS2_TA_Tx'));
-            ch.rxTone = tone(r.cell('RX Tone'));
-            ch.txTone = tone(r.cell('TX Tone'));
+            ch.rxTone = tone(r.cell('RX Tone'), (w) => ctx.warn(`RX Tone ${w}`));
+            ch.txTone = tone(r.cell('TX Tone'), (w) => ctx.warn(`TX Tone ${w}`));
             ch.squelch = squelch(r.cell('Squelch'));
             ch.power = power(r.cell('Power'));
             ch.rxOnly = bool(r.cell('Rx Only'));
@@ -9631,18 +9768,26 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             ch.dstarRepeater = (ch.mode === 'D-STAR') && bool(r.cell('D-STAR Repeater'));
             imported.push(ch);
         });
+        sameNames(imported, tables.channels.file, report);
         report.counts.channels = imported.length;
         channels = replace ? imported : [...channels, ...imported];
         channels.sort((a, b) => a.number - b.number);
     }
 
     // zones: the members of the ones kept follow the channel names
-    const channelNumber = (name, preferred) => (preferred.find((c) => c.name === name) ??
-        channels.find((c) => c.name === name) ??
-        channels.find((c) => c.name.toLowerCase() === name.toLowerCase()))?.number ?? 0;
+    // the file's own channels first (an append adds them next to the codeplug's: those of the name count as well)
+    const channelNumber = (name, preferred, tell = false) => {
+        const mine = preferred.filter((c) => c.name === name);
+        const all = byName(channels, name);
+        const others = all.filter((c) => !mine.includes(c));
+        return first('channels', name, mine.length ? [...mine, ...others] : all, tell,
+            (mine.length && others.length) ? (mine.length === 1 ? 'the file\'s' : 'the file\'s first') : 'the first')
+            ?.number ?? 0;
+    };
     const numbers = new Set(channels.map((c) => c.number));
     let zones = cp.zones.map((z) => ({...z, channels: tables.channels ?
-        z.channels.map((n) => (replace ? channelNumber(oldChannelName.get(n) ?? '', []) : n)).filter((n) => numbers.has(n)) :
+        z.channels.map((n) => (replace ? channelNumber(oldChannelName.get(n) ?? '', [], keep('zones')) : n))
+            .filter((n) => numbers.has(n)) :
         [...z.channels]}));
     if (tables.zones) {
         const incoming = [];
@@ -9653,7 +9798,7 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             }
             const members = [];
             for (const m of r.members('Channel')) {
-                const n = channelNumber(m, imported);
+                const n = channelNumber(m, imported, true);
                 if (!n) {
                     ctx.warn(`channel "${m}" not in the channels, left out`);
                 } else if (members.length >= cp.channelsPerZone) {
@@ -9664,6 +9809,7 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             }
             incoming.push({name, channels: members});
         });
+        sameNames(incoming, tables.zones.file, report);
         if (replace) {
             zones = incoming;
         } else {
@@ -9687,6 +9833,7 @@ function importCsv(cp, files, {replace = false, newChannel}) {
         return report;
     }
     cp.channels = channels;
+    cp.vfos = vfos;
     cp.zones = zones;
     cp.contacts = contacts.sort((a, b) => a.index - b.index);
     cp.rxGroups = rxGroups.sort((a, b) => a.number - b.number);
@@ -9857,6 +10004,12 @@ function validateCodeplug(cp) {
         }
     }
 
+    for (const vfo of cp.vfos ?? []) { // the VFOs transmit to their contact too
+        if (['DMR', 'P25', 'NXDN'].includes(vfo.mode) && vfo.contact && !contacts.has(vfo.contact)) {
+            errors.push(issue('checkMissingContact', {name: `VFO ${'AB'[vfo.vfo] ?? ''}`.trim()}));
+        }
+    }
+
     const channelNumbers = new Set(channels.map((ch) => ch.number));
     for (const zone of cp.zones ?? []) {
         for (const number of zone.channels) {
@@ -9891,7 +10044,7 @@ const __ui_state = (() => {
 
 const {Codeplug} = __codeplug_codeplug;
 const {t} = __i18n;
-const {$, el, fitTopbar, status} = __ui_dom;
+const {$, el, fitTopbar, status, toast} = __ui_dom;
 const app = {
     codeplug: new Codeplug(),
     link: null,
@@ -9903,6 +10056,7 @@ const app = {
     radioLangs: null, // what the radio has: {slots: [header or null] x 8, fonts: [directory entries]}; null: not read
     rxLog: null, // the last status
     tleCatalog: null,
+    busy: false, // a codeplug read or write is running (beginTransfer())
 };
 
 // The start of a file name: the codeplug's callsign, else the given word
@@ -9957,12 +10111,46 @@ function online() {
     return !!(app.link?.connected && !app.link.suspended && app.radio);
 }
 
+// One codeplug transfer at a time: two would take each other's replies, and a write sends app.codeplug as it is when
+// it reads it, so New, Open and Import CSV wait too; the other transfers check it (linkFree()).
+function linkFree() { // false: a codeplug transfer runs (the user is told)
+    if (app.busy) {
+        toast(t('flBusy'));
+        return false;
+    }
+    return true;
+}
+
+function beginTransfer() {
+    if (!linkFree()) {
+        return false;
+    }
+    app.busy = true;
+    transferButtons();
+    return true;
+}
+
+function endTransfer() {
+    app.busy = false;
+    transferButtons();
+    if ((app.tab === 'languages' && !app.radioLangs) || (app.tab === 'debug' && !app.rxLog)) {
+        render(); // the read the page makes when shown, skipped while the transfer ran
+    }
+}
+
+function transferButtons() {
+    $('btnRead').disabled = !online() || app.busy;
+    $('btnWrite').disabled = !online() || app.busy;
+    for (const id of ['btnNew', 'btnOpen', 'btnCsvImport']) {
+        $(id).disabled = app.busy;
+    }
+}
+
 function setConnected(on) {
     const b = $('btnConnect');
     b.querySelector('span').dataset.i18n = on ? 'disconnect' : 'connect';
     b.querySelector('span').textContent = t(on ? 'disconnect' : 'connect');
-    $('btnRead').disabled = !online();
-    $('btnWrite').disabled = !online();
+    transferButtons();
     $('linkDot').classList.toggle('on', on);
     fitTopbar(); // Disconnect is longer than Connect
     if (!on) {
@@ -9977,7 +10165,7 @@ function setConnected(on) {
     }
 }
 
-return {app, fileStem, setHooks, render, counts, firmwareRelease, buildTime, showRadio, online, setConnected};
+return {app, fileStem, setHooks, render, counts, firmwareRelease, buildTime, showRadio, online, linkFree, beginTransfer, endTransfer, setConnected};
 })();
 
 // ---- js/ui/pages/satellites.js ----
@@ -10551,7 +10739,7 @@ const {t} = __i18n;
 const {radioBaud, RadioLink, SPEED_MAX, SPEED_MIN, SPEED_SETTING_KEY} = __radio_link;
 const {$, dialog, el, progress, status, toast} = __ui_dom;
 const {fetchTles, loadTleCatalog, refreshOrbits, satAgeDays} = __ui_pages_satellites;
-const {app, online, render, setConnected, showRadio} = __ui_state;
+const {app, beginTransfer, endTransfer, online, render, setConnected, showRadio} = __ui_state;
 /* ---- the radio ---- */
 
 async function connect() {
@@ -10711,9 +10899,13 @@ async function radioNow() {
 }
 
 async function readRadio() {
-    status(t('reading'));
+    if (!online() || !beginTransfer()) {
+        return;
+    }
     try {
+        status(t('reading'));
         await app.link.saveSettings();
+        app.link.forget(); // before the speed probe, whose CRC replies count
         await fixedSpeedUp();
         const img = await readImage(); // packed: about a second, no speed change needed
         await app.link.speedDown();
@@ -10734,6 +10926,7 @@ async function readRadio() {
     } finally {
         progress(0, 0);
         await speedBack();
+        endTransfer();
     }
 }
 
@@ -10750,6 +10943,9 @@ async function speedBack() {
 
 // The radio's regions as they are, our ranges replaced, the sectors that differ written; then the radio restarts
 async function writeRadio() {
+    if (!online() || !beginTransfer()) {
+        return;
+    }
     try {
         const report = validateCodeplug(app.codeplug); // what isn't there, frequencies the radio can't use: reviewed
         if (report.errors.length || report.warnings.length) {
@@ -10786,6 +10982,7 @@ async function writeRadio() {
         }
         status(t('reading'));
         await app.link.saveSettings(); // the settings in the flash as the radio has them; nothing left to save at restart
+        app.link.forget(); // before the speed probe, whose CRC replies count
         await fixedSpeedUp();
         const onRadio = await radioNow();
         const target = Uint8Array.from(onRadio);
@@ -10849,7 +11046,12 @@ async function writeRadio() {
         status(t('writing'));
         for (let i = 0; i < sectors.length; i++) {
             const a = sectors[i] * L.SECTOR;
-            await app.link.writeSector(sectors[i], target.subarray(a, a + L.SECTOR));
+            const data = target.subarray(a, a + L.SECTOR);
+            if (app.link.crcs) { // read back with its CRC: a byte garbled on the cable would be written unseen
+                await app.link.writeVerifiedSector(sectors[i], data);
+            } else { // no 'D' 'K' answered (radioNow asked): a firmware before 0.4.0
+                await app.link.writeSector(sectors[i], data);
+            }
             progress(i + 1, sectors.length);
         }
         app.radioImage = target; // what the radio has now
@@ -10865,6 +11067,7 @@ async function writeRadio() {
         await speedBack();
     } finally {
         progress(0, 0);
+        endTransfer();
     }
 }
 
@@ -10922,7 +11125,7 @@ const {isZip, makeZip, readZip} = __codeplug_zip;
 const {t} = __i18n;
 const {dialog, download, el, toast} = __ui_dom;
 const {storeCodeplug} = __ui_radio;
-const {app, fileStem, render} = __ui_state;
+const {app, fileStem, linkFree, render} = __ui_state;
 const FILE_MAGIC = 'OPENDMR-CPS 1\n'; // our codeplug file: this line, then the window image (layout.js IMAGE_SIZE)
 
 /* ---- files ---- */
@@ -10939,6 +11142,9 @@ async function openFile(file) {
     const head = new TextEncoder().encode(FILE_MAGIC);
     if ((data.length !== head.length + L.IMAGE_SIZE) || !head.every((v, i) => data[i] === v)) {
         toast(t('badFile'));
+        return;
+    }
+    if (!linkFree()) { // a transfer started while the file was read
         return;
     }
     app.codeplug = new Codeplug(data.slice(head.length));
@@ -10983,6 +11189,9 @@ async function importCsv(fileList) {
         el('p', {class: 'muted'}, t('csvAppendHelp'))),
     [[t('cancel'), null, 'ghost'], [t('csvAppend'), 'append'], [t('csvReplace'), 'replace', 'primary']]);
     if (!mode) {
+        return;
+    }
+    if (!linkFree()) { // a transfer started meanwhile
         return;
     }
     const report = CSV.importCsv(app.codeplug, files, {replace: mode === 'replace', newChannel: (n) => {
@@ -11370,7 +11579,7 @@ function removeChannels(list) {
     }
 }
 
-// Contacts deleted, and taken out of the TG lists and the channels
+// Contacts deleted, and taken out of the TG lists, the channels and the VFOs
 function removeContacts(list) {
     const gone = new Set(list);
     const indexes = new Set(list.map((c) => c.index));
@@ -11378,7 +11587,7 @@ function removeContacts(list) {
     for (const g of app.codeplug.rxGroups) {
         g.contacts = g.contacts.filter((i) => !indexes.has(i));
     }
-    for (const ch of app.codeplug.channels) {
+    for (const ch of [...app.codeplug.channels, ...app.codeplug.vfos]) {
         if (indexes.has(ch.contact)) {
             ch.contact = 0;
         }
@@ -11727,7 +11936,7 @@ const {t} = __i18n;
 const {icon} = __icons;
 const {VERSION} = __version;
 const {dialog, download, el, pageHead, progress, status, timeStamp, toast} = __ui_dom;
-const {app, fileStem, online, render} = __ui_state;
+const {app, fileStem, linkFree, online, render} = __ui_state;
 /* ---- debug: the radio's receive log (OpenDMR src/services/rx_log.h) ---- */
 
 const RX_LOG_MAGIC = 0x314C5852; // "RXL1": a sector of the log
@@ -11804,7 +12013,7 @@ function rxLogError(e) {
 }
 
 async function rxLogDo(op, arg = null) {
-    if (!online() || rxLogBusy) {
+    if (!online() || rxLogBusy || !linkFree()) {
         return;
     }
     rxLogBusy = true;
@@ -11829,6 +12038,10 @@ async function rxLogClear() {
     // the erase takes a while (up to about 10 s)
     for (let i = 0; i < 60 && app.rxLog?.state === 3; i++) {
         await wait(500);
+        if (app.busy) { // a codeplug transfer: asked after it
+            i--;
+            continue;
+        }
         await rxLogDo('s');
     }
 }
@@ -11837,7 +12050,7 @@ async function rxLogClear() {
 // The file: RX_LOG_FILE, the JSON length (u32 LE), JSON, then each sector oldest first: its length (u16 LE) and its
 // bytes up to its last record (no 0xFF)
 async function rxLogExport() {
-    if (!online() || rxLogBusy) {
+    if (!online() || rxLogBusy || !linkFree()) {
         return;
     }
     rxLogBusy = true;
@@ -11902,7 +12115,7 @@ async function rxLogExport() {
 // The radio's debug log (OpenDMR debug_log.h: lines where something failed), read and saved as a text file to
 // attach to an issue
 async function debugLogSave() {
-    if (!online() || rxLogBusy) {
+    if (!online() || rxLogBusy || !linkFree()) {
         return;
     }
     rxLogBusy = true;
@@ -11968,7 +12181,7 @@ function viewDebug(main) {
                     el('button', {disabled: off, onclick: rxLogClear}, icon('trash'), t('rxLogClear'))),
                 connected ? null : el('p', {class: 'muted'}, t('idConnectFirst')),
                 el('p', {class: 'muted id-hint'}, t('rxLogHow')))));
-    if (connected && !st && !rxLogBusy) {
+    if (connected && !st && !rxLogBusy && !app.busy) {
         rxLogDo('s');
     }
 }
@@ -12234,7 +12447,7 @@ const ODDB = __codeplug_oddb;
 const {t} = __i18n;
 const {icon} = __icons;
 const {$, button, el, field, pageHead, pickFiles, progress, status, toast} = __ui_dom;
-const {app, online, render, setConnected} = __ui_state;
+const {app, linkFree, online, render, setConnected} = __ui_state;
 /* ---- the DMR ID database (not in the codeplug: written to the radio on its own) ---- */
 
 const ID_WRITE_SPEED = 9000;   // the old format: bytes a second over the cable (measured: 300 KB in 32 s)
@@ -12352,7 +12565,7 @@ async function writeOldFormat(plan) {
 }
 
 async function writeDmrIds() {
-    if (!online() || !dmrDb || dmrIdBusy) {
+    if (!online() || !dmrDb || dmrIdBusy || !linkFree()) {
         return;
     }
     dmrIdBusy = true;
@@ -12836,7 +13049,7 @@ const ODDB = __codeplug_oddb;
 const {t} = __i18n;
 const {icon} = __icons;
 const {$, button, check, el, iconButton, pageHead, pickFiles, progress, status, toast} = __ui_dom;
-const {app, online, render, setConnected} = __ui_state;
+const {app, linkFree, online, render, setConnected} = __ui_state;
 /* ---- the radio's interface languages and fonts (OpenDMR docs/i18n.md) ---- */
 
 // The files the user chose (the languages folder of opendmr-languages: zh.json, es.json, cjk.bin ..., or single files). {languages: [{file, doc, errors, warnings, ticked}], fonts: [{file, bytes, name, error}]}
@@ -12891,7 +13104,7 @@ async function readRadioLangs() {
 }
 
 async function refreshRadioLangs() {
-    if (!online() || langBusy) {
+    if (!online() || langBusy || !linkFree()) {
         return;
     }
     langBusy = true;
@@ -12939,7 +13152,7 @@ async function writeSectors(address, data, done, total) {
 }
 
 async function writeLanguages() {
-    if (!online() || langBusy || !langSet) {
+    if (!online() || langBusy || !langSet || !linkFree()) {
         return;
     }
     const chosen = langSet.languages.filter((l) => l.ticked && !l.errors.length);
@@ -13046,7 +13259,7 @@ async function writeLanguages() {
 }
 
 async function deleteFromRadio(kind, what) {
-    if (!online() || langBusy || !window.confirm(t('langDeleteAsk').replace('{name}', what))) {
+    if (!online() || langBusy || !linkFree() || !window.confirm(t('langDeleteAsk').replace('{name}', what))) {
         return;
     }
     langBusy = true;
@@ -13075,7 +13288,7 @@ function viewLanguages(main) {
     if (!langSet) {
         langSet = loadLangFiles({}); // the user chooses the languages folder of opendmr-languages
     }
-    if (online() && !app.radioLangs && !langBusy) {
+    if (online() && !app.radioLangs && !langBusy && !app.busy) {
         refreshRadioLangs();
     }
     const fontState = (name) => {
@@ -13139,8 +13352,10 @@ function viewLanguages(main) {
                 el('h3', {class: 'card-title'}, t('langInRadio')),
                 inRadio,
                 online() ? button(t('langReadRadio'), 'download', () => {
-                    app.radioLangs = null;
-                    refreshRadioLangs();
+                    if (!langBusy && linkFree()) {
+                        app.radioLangs = null;
+                        refreshRadioLangs();
+                    }
                 }, 'ghost') : null)));
 }
 
@@ -13320,7 +13535,7 @@ function viewRxGroups(main) {
         },
         remove: (g) => {
             app.codeplug.rxGroups = app.codeplug.rxGroups.filter((x) => x !== g);
-            for (const ch of app.codeplug.channels) {
+            for (const ch of [...app.codeplug.channels, ...app.codeplug.vfos]) {
                 if (ch.rxGroup === g.number) {
                     ch.rxGroup = 0;
                 }
@@ -13993,7 +14208,7 @@ const {viewSatellites} = __ui_pages_satellites;
 const {viewSms} = __ui_pages_sms;
 const {viewThemes} = __ui_pages_themes;
 const {connect, readRadio, refreshRadio, speedSelect, speedTitle, writeRadio} = __ui_radio;
-const {app, setConnected, setHooks} = __ui_state;
+const {app, linkFree, setConnected, setHooks} = __ui_state;
 /* ---- shared ---- */
 
 function counts() {
@@ -14038,8 +14253,8 @@ async function flasherGiveBack() {
 }
 
 const flasherView = createFlasher({
-    el, pageHead, toast, status, progress, getLink: () => app.link, getRadio: () => app.radio, giveBack: flasherGiveBack,
-    rerender: () => render(),
+    el, pageHead, toast, status, progress, getLink: () => app.link, getRadio: () => app.radio, linkBusy: () => app.busy,
+    giveBack: flasherGiveBack, rerender: () => render(),
 });
 
 /* ---- start ---- */
@@ -14074,6 +14289,9 @@ function init() {
         e.target.value = '';
     });
     $('btnNew').addEventListener('click', () => {
+        if (!linkFree()) {
+            return;
+        }
         app.codeplug = new Codeplug();
         app.selectedChannel = null;
         render();
