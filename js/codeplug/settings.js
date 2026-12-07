@@ -75,6 +75,9 @@ export const GROUPS = [
             c: [0, 5, 10, 15, 20, 25, 30].map((v) => [v, v ? `${v}s` : 'Off', v ? `${v}s` : '关', v ? `${v}s` : 'Desactivado'])},
         {id: 'autoNight', en: 'Auto night', zh: '自动夜间', es: 'Modo nocturno auto', o: 36, s: 4, b: [15, 1], c: ONOFF},
         {id: 'leds', en: 'LEDs', zh: '指示灯', es: 'LEDs', o: 36, s: 4, b: [6, 1], c: ONOFF, inv: true},
+        // the green LED flashes while idle (OpenDMR #415): bit 9 of our extra options
+        {id: 'standbyLed', en: 'Standby LED', zh: '待机指示灯', es: 'LED en espera', at: EXTRA_OPTIONS, o: 4, s: 4,
+            b: [9, 1], c: ONOFF},
         {id: 'timezone', en: 'Timezone', zh: '时区', es: 'Zona horaria', o: 12, s: 1, b: [0, 127],
             c: Array.from({length: 105}, (_, i) => {
                 const q = i - 48;
