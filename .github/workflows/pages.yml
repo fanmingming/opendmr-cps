@@ -1,0 +1,45 @@
+name: Build and publish Pages
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: pages-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v5
+        with:
+          ref: develop
+          path: develop
+
+      - name: Build standalone page
+        run: python3 develop/build.py
+
+      - name: Checkout pages
+        uses: actions/checkout@v5
+        with:
+          ref: pages
+          path: pages
+
+      - name: Update pages branch
+        working-directory: pages
+        run: |
+          cp ../develop/opendmr-cps-debug.html index.html
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          if ! git diff --cached --quiet; then
+            git commit -m "Update generated Pages site"
+            git push origin HEAD:pages
+          fi
