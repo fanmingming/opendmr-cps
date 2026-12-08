@@ -115,6 +115,11 @@ button.danger:hover:not(:disabled) { background: var(--danger-soft); border-colo
 button.ghost { border-color: transparent; background: transparent; }
 button.ghost:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line); }
 button.icon-only { width: 30px; height: 30px; padding: 0; justify-content: center; }
+/* changes not kept (state.js showUnsaved): a dot in the corner, the button's width as it was (fitTopbar) */
+button.unsaved { position: relative; }
+button.unsaved::after { content: ''; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px;
+    border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--panel); }
+button.primary.unsaved::after { background: #fff; box-shadow: none; }
 
 /* ---- top bar ---- */
 .topbar {
@@ -666,6 +671,8 @@ table.grid td.sms-text { white-space: normal; max-width: 460px; overflow-wrap: a
     </div>
     <input type="file" id="fileInput" accept=".opendmr" hidden>
     <input type="file" id="csvInput" accept=".csv,.zip,text/csv" multiple hidden>
+    <span id="unsavedFile" data-i18n="unsavedFile" hidden>Changes not saved to a file</span>
+    <span id="unsavedRadio" data-i18n="unsavedRadio" hidden>Changes not written to the radio</span>
 </header>
 
 <div class="statusbar">
@@ -1117,6 +1124,9 @@ const GROUPS = [
             c: [0, 5, 10, 15, 20, 25, 30].map((v) => [v, v ? `${v}s` : 'Off', v ? `${v}s` : '关', v ? `${v}s` : 'Desactivado'])},
         {id: 'autoNight', en: 'Auto night', zh: '自动夜间', es: 'Modo nocturno auto', o: 36, s: 4, b: [15, 1], c: ONOFF},
         {id: 'leds', en: 'LEDs', zh: '指示灯', es: 'LEDs', o: 36, s: 4, b: [6, 1], c: ONOFF, inv: true},
+        // the green LED flashes while idle (OpenDMR #415): bit 9 of our extra options
+        {id: 'standbyLed', en: 'Standby LED', zh: '待机指示灯', es: 'LED en espera', at: EXTRA_OPTIONS, o: 4, s: 4,
+            b: [9, 1], c: ONOFF},
         {id: 'timezone', en: 'Timezone', zh: '时区', es: 'Zona horaria', o: 12, s: 1, b: [0, 127],
             c: Array.from({length: 105}, (_, i) => {
                 const q = i - 48;
@@ -1627,7 +1637,7 @@ async function fetchAmsat() {
 
 const TLE_SOURCES = ['auto', 'amsat', 'celestrak', 'tleapi'];
 
-return {BLOCK_TYPE, BLOCK_LENGTH, SATELLITES_MAX, epochDate, fromTleLines, parseTleText, parseBlock, buildBlock, PRESETS, satKey, toListEntry, loadList, saveList, listFile, parseListFile, newSatellite, fetchTle, fetchAmateurGroup, fetchTleApi, AMSAT_TLE_URL, fetchAmsat, TLE_SOURCES};
+return {BLOCK_TYPE, BLOCK_LENGTH, SATELLITES_MAX, epochDate, fromTleLines, parseTleText, parseBlock, buildBlock, satKey, toListEntry, loadList, saveList, listFile, parseListFile, newSatellite, fetchTle, fetchAmateurGroup, fetchTleApi, AMSAT_TLE_URL, fetchAmsat, TLE_SOURCES};
 })();
 
 // ---- js/codeplug/themes.js ----
@@ -3200,6 +3210,8 @@ const LANG = {
         writeRadio: 'Write radio',
         openFile: 'Open file',
         saveFile: 'Save file',
+        unsavedFile: 'Changes not saved to a file',
+        unsavedRadio: 'Changes not written to the radio',
         newCodeplug: 'New',
         channels: 'Channels',
         zones: 'Zones',
@@ -3778,6 +3790,8 @@ const LANG = {
         writeRadio: 'Escribir en la radio',
         openFile: 'Abrir archivo',
         saveFile: 'Guardar archivo',
+        unsavedFile: 'Cambios sin guardar en un archivo',
+        unsavedRadio: 'Cambios sin escribir en la radio',
         newCodeplug: 'Nuevo',
         channels: 'Canales',
         zones: 'Zonas',
@@ -4356,6 +4370,8 @@ const LANG = {
         writeRadio: 'Записать в радиостанцию',
         openFile: 'Открыть файл',
         saveFile: 'Сохранить файл',
+        unsavedFile: 'Изменения не сохранены в файл',
+        unsavedRadio: 'Изменения не записаны в радиостанцию',
         newCodeplug: 'Создать',
         channels: 'Каналы',
         zones: 'Зоны',
@@ -4927,6 +4943,8 @@ const LANG = {
         writeRadio: '写入电台',
         openFile: '打开文件',
         saveFile: '保存文件',
+        unsavedFile: '改动尚未保存到文件',
+        unsavedRadio: '改动尚未写入电台',
         newCodeplug: '新建',
         channels: '信道',
         zones: '区域',
@@ -8837,7 +8855,7 @@ return {createFlasher};
 // ---- js/version.js ----
 const __version = (() => {
 // The version of this editor (CHANGELOG.md; tagged v<VERSION> in git)
-const VERSION = '0.14.2';
+const VERSION = '0.14.3';
 
 return {VERSION};
 })();
@@ -10075,6 +10093,8 @@ const __ui_state = (() => {
 // (app.js gives them); the connection state
 
 const {Codeplug} = __codeplug_codeplug;
+const L = __codeplug_layout;
+const {DTMF_DURATIONS_SIZE, EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE, SETTINGS, SETTINGS_SIZE} = __codeplug_settings;
 const {t} = __i18n;
 const {$, el, fitTopbar, status, toast} = __ui_dom;
 const app = {
@@ -10197,7 +10217,120 @@ function setConnected(on) {
     }
 }
 
-return {app, fileStem, setHooks, render, counts, firmwareRelease, buildTime, showRadio, online, linkFree, beginTransfer, endTransfer, setConnected};
+/* ---- changes not kept yet ---- */
+
+// The codeplug's data as one string: the records and interface language (recordsPart: what store() puts in the
+// image), then the settings bytes. Left out: bookkeeping, the pages' table rows, catalog numbers (from the presets, not
+// stored) and raw (bytes this editor neither shows nor changes). A field added later counts until left out here.
+const NOT_DATA = new Set(['img', 'settings', 'customRanges', 'pendingBlocks', 'smsDeletes', 'raw', 'row', 'catalog']);
+const SETTINGS_RANGES = [[SETTINGS, SETTINGS_SIZE], [EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE],
+    [L.DTMF_DURATIONS, DTMF_DURATIONS_SIZE]];
+const hex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
+
+function dataPart(cp) {
+    return JSON.stringify(cp, (k, v) => {
+        if (NOT_DATA.has(k) || /Dirty$|Read$|^had[A-Z]/.test(k)) {
+            return undefined;
+        }
+        if (ArrayBuffer.isView(v)) {
+            return hex(v);
+        }
+        return (v && typeof v === 'object' && !Array.isArray(v)) ? // the same records in any key order
+            Object.fromEntries(Object.keys(v).sort().map((key) => [key, v[key]])) : v;
+    });
+}
+
+function recordsPart(cp) {
+    return dataPart(cp) + '\n' + cp.settings.language;
+}
+
+function settingsPart(img) {
+    return SETTINGS_RANGES.map(([a, n]) => hex(img.subarray(a, a + n))).join(' ');
+}
+
+function snapshot(cp) {
+    return recordsPart(cp) + '\n' + settingsPart(cp.img);
+}
+
+// The settings as a write leaves them on the radio (radio.js writeRadio()): the editor's where changed here, else the
+// radio's own as last read or written
+function radioSettingsPart(cp) {
+    const s = cp.settings;
+    const sent = [s.dirty && s.valid, s.extraDirty && s.extraValid, s.dtmfDirty]; // as SETTINGS_RANGES
+    const radio = app.radioImage ?? cp.img;
+    return SETTINGS_RANGES.map(([a, n], i) => hex((sent[i] ? cp.img : radio).subarray(a, a + n))).join(' ');
+}
+
+// The records as last put in the image (storeCodeplug(): Save file, Export CSV, Write radio): what a write sends
+let stored = null;
+
+function noteStored(cp) {
+    stored = recordsPart(cp);
+}
+
+const lastStored = () => stored;
+
+// What was kept, as snapshot() made it: file: the codeplug as last saved to a file, opened, made new or read; radio:
+// what Write radio last sent, or Read radio read, its settings as the radio has them (null: neither yet). The marks
+// compare: an edit put back, or a value set again, leaves none, and the pages need not report their edits.
+const kept = {file: snapshot(app.codeplug), radio: null};
+
+function markKept(where, snap = snapshot(app.codeplug)) {
+    kept[where] = snap;
+    checkUnsaved();
+}
+
+function unsaved() {
+    const cp = app.codeplug;
+    const records = recordsPart(cp);
+    return {file: kept.file !== null && (records + '\n' + settingsPart(cp.img)) !== kept.file,
+        radio: kept.radio !== null && (records + '\n' + radioSettingsPart(cp)) !== kept.radio};
+}
+
+// The dot on Save file and on Write radio, its text for the tooltip and screen readers; "● " before the tab's title
+function showUnsaved() {
+    const now = unsaved();
+    for (const [id, on, key] of [['btnSave', now.file, 'unsavedFile'], ['btnWrite', now.radio, 'unsavedRadio']]) {
+        const b = $(id);
+        b.classList.toggle('unsaved', on);
+        if (on) {
+            b.title = t(key);
+            b.setAttribute('aria-describedby', key);
+        } else {
+            b.removeAttribute('title');
+            b.removeAttribute('aria-describedby');
+        }
+    }
+    document.title = ((now.file || now.radio) ? '● ' : '') + document.title.replace(/^● /, '');
+}
+
+// Checked once after what can change the codeplug: a change or a click (the handlers have run); typing and the page
+// drawn again, when they pause (some fields keep every key and redraw); the waits that end in a change call it too
+let checkQueued = false;
+let typing = null;
+
+function checkUnsaved() {
+    if (!checkQueued) {
+        checkQueued = true;
+        setTimeout(() => {
+            checkQueued = false;
+            showUnsaved();
+        }, 0);
+    }
+}
+
+function watchUnsaved() {
+    const later = () => {
+        clearTimeout(typing);
+        typing = setTimeout(checkUnsaved, 250);
+    };
+    document.addEventListener('change', checkUnsaved, true);
+    document.addEventListener('click', checkUnsaved, true);
+    document.addEventListener('input', later, true);
+    new MutationObserver(later).observe($('content'), {childList: true, subtree: true});
+}
+
+return {app, fileStem, setHooks, render, counts, firmwareRelease, buildTime, showRadio, online, linkFree, beginTransfer, endTransfer, setConnected, dataPart, recordsPart, settingsPart, snapshot, noteStored, lastStored, markKept, unsaved, showUnsaved, checkUnsaved, watchUnsaved};
 })();
 
 // ---- js/ui/pages/satellites.js ----
@@ -10208,7 +10341,7 @@ const SAT = __codeplug_satellites;
 const {t} = __i18n;
 const {icon} = __icons;
 const {$, button, download, el, field, mhz, pageHead, pickFiles, select, status, toast, valueInput} = __ui_dom;
-const {app} = __ui_state;
+const {app, checkUnsaved} = __ui_state;
 /* ---- satellites ---- */
 
 const CTCSS_LIST = [670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148, 1188,
@@ -10348,6 +10481,7 @@ function refreshOrbits(map) {
     }
     if (changed) {
         app.codeplug.satellitesDirty = true;
+        checkUnsaved(); // fetched after a wait: maybe with this page no longer shown
     }
     return changed;
 }
@@ -10771,7 +10905,7 @@ const {t} = __i18n;
 const {radioBaud, RadioLink, SPEED_MAX, SPEED_MIN, SPEED_SETTING_KEY} = __radio_link;
 const {$, dialog, el, progress, status, toast} = __ui_dom;
 const {fetchTles, loadTleCatalog, refreshOrbits, satAgeDays} = __ui_pages_satellites;
-const {app, beginTransfer, endTransfer, online, render, setConnected, showRadio} = __ui_state;
+const {app, beginTransfer, endTransfer, lastStored, markKept, noteStored, online, render, setConnected, settingsPart, showRadio, snapshot} = __ui_state;
 /* ---- the radio ---- */
 
 async function connect() {
@@ -10945,6 +11079,9 @@ async function readRadio() {
         app.radioImage = Uint8Array.from(img);
         app.codeplug = new Codeplug(img);
         app.selectedChannel = null;
+        const now = snapshot(app.codeplug);
+        markKept('file', now);
+        markKept('radio', now);
         status(t('readDone'));
         // the radio cannot fetch orbits: tell when the ones in it are getting old
         const oldest = Math.max(-1, ...app.codeplug.satellites.map((s) => satAgeDays(s) ?? -1));
@@ -10978,6 +11115,7 @@ async function writeRadio() {
     if (!online() || !beginTransfer()) {
         return;
     }
+    let writing = false; // sectors being written
     try {
         const report = validateCodeplug(app.codeplug); // what isn't there, frequencies the radio can't use: reviewed
         if (report.errors.length || report.warnings.length) {
@@ -11033,17 +11171,23 @@ async function writeRadio() {
         for (const [a, b] of ranges) {
             target.set(cp.img.subarray(a, b), a);
         }
+        // what this write sends: the records as last stored (a Save file meanwhile stores them again), the settings as
+        // the radio will have them; an edit made from here on stays marked
+        const sending = lastStored() + '\n' + settingsPart(target);
         if (!applyCustomBlocks(cp, target)) {
             await app.link.speedDown();
             await app.link.closeScreen();
             status('');
             return;
         }
-        // what this write sends: a store() while it runs (Save file) adds more, kept for the next one
+        // what this write sends: a store() while it runs (Save file), or a text message deleted, adds more, kept for
+        // the next one
         const sentRanges = new Set(cp.customRanges);
         const sentBlocks = [...cp.pendingBlocks];
+        const sentDeletes = [...cp.smsDeletes];
         const sent = () => {
             cp.customRanges = cp.customRanges.filter((r) => !sentRanges.has(r));
+            cp.smsDeletes = cp.smsDeletes.filter((m) => !sentDeletes.includes(m));
             for (const [type, entry] of sentBlocks) {
                 if (cp.pendingBlocks.get(type) === entry) {
                     cp.pendingBlocks.delete(type);
@@ -11052,7 +11196,7 @@ async function writeRadio() {
         };
         // the text messages deleted: only where the radio still has the one read (it may have taken new ones over
         // the oldest since)
-        for (const m of app.codeplug.smsDeletes) {
+        for (const m of sentDeletes) {
             if (SMS.sameRecord(onRadio, m)) {
                 target[m.at] = 0;
             }
@@ -11073,12 +11217,14 @@ async function writeRadio() {
         app.radioImage = onRadio;
         if (sectors.length === 0) {
             sent();
+            markKept('radio', sending);
             await app.link.speedDown();
             await app.link.closeScreen();
             status(t('nothingToWrite'));
             return;
         }
         status(t('writing'));
+        writing = true;
         for (let i = 0; i < sectors.length; i++) {
             const a = sectors[i] * L.SECTOR;
             const data = target.subarray(a, a + L.SECTOR);
@@ -11089,14 +11235,18 @@ async function writeRadio() {
             }
             progress(i + 1, sectors.length);
         }
+        writing = false;
         app.radioImage = target; // what the radio has now
-        app.codeplug.smsDeletes = [];
         sent();
+        markKept('radio', sending);
         await app.link.speedDown();
         await app.link.restart();
         status(t('writeDone') + ` (${sectors.length} × 4 KB)`);
         toast(t('writeDone'));
     } catch (e) {
+        if (writing) { // cut short: what the radio has is not known, marked until a read or a write
+            markKept('radio', '?');
+        }
         toast(t('error') + ': ' + e.message, 6000);
         status(t('error'));
         await speedBack();
@@ -11131,6 +11281,7 @@ function applyCustomBlocks(cp, target) {
 function storeCodeplug() {
     try {
         app.codeplug.store();
+        noteStored(app.codeplug);
         return true;
     } catch (e) {
         if (!(e instanceof CustomDataDamaged)) {
@@ -11142,6 +11293,7 @@ function storeCodeplug() {
         }
         app.codeplug.repairCustomData(e.at);
         app.codeplug.store();
+        noteStored(app.codeplug);
         return true;
     }
 }
@@ -11160,7 +11312,7 @@ const {isZip, makeZip, readZip} = __codeplug_zip;
 const {t} = __i18n;
 const {dialog, download, el, toast} = __ui_dom;
 const {storeCodeplug} = __ui_radio;
-const {app, fileStem, linkFree, render} = __ui_state;
+const {app, fileStem, linkFree, markKept, render} = __ui_state;
 const FILE_MAGIC = 'OPENDMR-CPS 1\n'; // our codeplug file: this line, then the window image (layout.js IMAGE_SIZE)
 
 /* ---- files ---- */
@@ -11170,6 +11322,7 @@ function saveFile() {
         return;
     }
     download(fileStem('codeplug') + '.opendmr', [new TextEncoder().encode(FILE_MAGIC), app.codeplug.img]);
+    markKept('file'); // handed to the browser: whether the user then keeps the download, the page cannot tell
 }
 
 async function openFile(file) {
@@ -11184,6 +11337,7 @@ async function openFile(file) {
     }
     app.codeplug = new Codeplug(data.slice(head.length));
     app.selectedChannel = null;
+    markKept('file');
     render();
 }
 
@@ -11442,16 +11596,14 @@ function defaultPower() {
     return app.codeplug.settings.valid ? Math.min(app.codeplug.settings.get('txPower'), POWER_LEVELS.length - 1) + 1 : null;
 }
 
-// The power of a channel or VFO: its own. 0 (written so before) follows the default power; a VFO takes it as its own
-// (as the firmware does when it reads the VFO)
+// The power of a channel or VFO: its own. 0 (written so before) follows the default power; a VFO shows it as its own,
+// as the firmware takes it when it reads the VFO, but keeps 0 until a power is picked (the firmware writes it only then)
 function powerSelect(ch, vfo, set) {
     const dflt = defaultPower();
-    if (vfo && ch.power === 0 && dflt) {
-        ch.power = dflt;
-    }
+    const shown = (vfo && ch.power === 0 && dflt) ? dflt : ch.power;
     const fromRadio = t('fromRadio') + (dflt ? ` (${POWER_LEVELS[dflt - 1]})` : '');
     const levels = POWER_LEVELS.map((p, i) => [i + 1, p]);
-    return select((vfo && ch.power !== 0) ? levels : [[0, fromRadio], ...levels], ch.power, (v) => set(+v));
+    return select((vfo && shown !== 0) ? levels : [[0, fromRadio], ...levels], shown, (v) => set(+v));
 }
 
 function channelEditor(ch, opts) {
@@ -12715,7 +12867,7 @@ const BOOT = __codeplug_boot_image;
 const {t} = __i18n;
 const {VERSION} = __version;
 const {button, check, el, field, intRange, nameInput, pageHead, pickFiles, select, toast, valueInput} = __ui_dom;
-const {app, buildTime, firmwareRelease} = __ui_state;
+const {app, buildTime, checkUnsaved, firmwareRelease} = __ui_state;
 /* ---- general ---- */
 
 let bootSourceImage = null;
@@ -12752,6 +12904,7 @@ function bootImageCard() {
             app.codeplug.settings.set('bootScreen', 1);
         }
         refreshPreview();
+        checkUnsaved(); // also when a picture is decoded after a wait
     }
 
     function refreshPreview() {
@@ -14243,7 +14396,7 @@ const {viewSatellites} = __ui_pages_satellites;
 const {viewSms} = __ui_pages_sms;
 const {viewThemes} = __ui_pages_themes;
 const {connect, readRadio, refreshRadio, speedSelect, speedTitle, writeRadio} = __ui_radio;
-const {app, linkFree, setConnected, setHooks} = __ui_state;
+const {app, checkUnsaved, linkFree, markKept, setConnected, setHooks, watchUnsaved} = __ui_state;
 /* ---- shared ---- */
 
 function counts() {
@@ -14265,6 +14418,7 @@ function render() {
     ({channels: viewChannels, zones: viewZones, contacts: viewContacts, rxGroups: viewRxGroups, vfo: viewVfo,
         general: viewGeneral, radioSettings: viewRadioSettings, satellites: viewSatellites, dmrIds: viewDmrIds,
         lockouts: viewLockouts, sms: viewSms, aprs: viewAprs, debug: viewDebug, themes: viewThemes, languages: viewLanguages, flasher: flasherView.view})[app.tab](main);
+    checkUnsaved();
 }
 
 /* ---- the flasher ---- */
@@ -14329,6 +14483,7 @@ function init() {
         }
         app.codeplug = new Codeplug();
         app.selectedChannel = null;
+        markKept('file');
         render();
     });
     const selLang = $('selLang');
@@ -14343,6 +14498,7 @@ function init() {
     });
     window.addEventListener('resize', fitTopbar);
     fitTopbar();
+    watchUnsaved();
     render();
 }
 
