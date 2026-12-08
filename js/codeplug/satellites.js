@@ -125,11 +125,13 @@ export function buildBlock(sats) {
 // summary (amsat.org, 2026-11) and the operators' pages; satellites come and go: check AMSAT's status page.
 const MHZ = (f) => Math.round(f * 1e6);
 const TEVEL2 = [['TEVEL2-3', '63218'], ['TEVEL2-7', '63238']];
-const PRESETS = [
-    // the cross band FM repeater (voice), APRS, and the crew's voice downlink (other: Region 2 / 3 uplink)
+export const PRESETS = [
+    // the cross band FM repeater (voice), APRS (437.825 MHz simplex since late February 2026, ARISS), and the crew's voice
+    // downlink (other: Region 2 / 3 uplink)
     {name: 'ISS', catalog: '25544', voiceRx: MHZ(437.800), voiceTx: MHZ(145.990), ctcss: 670, aprsRx: MHZ(437.825), aprsTx: MHZ(437.825), otherRx: MHZ(437.550)},
     {name: 'SO-50', catalog: '27607', voiceRx: MHZ(436.795), voiceTx: MHZ(145.850), ctcss: 670, armCtcss: 744},
-    {name: 'AO-123', catalog: '61781', voiceRx: MHZ(435.400), voiceTx: MHZ(145.850), ctcss: 670, otherRx: MHZ(436.210)},
+    {name: 'AO-91', catalog: '43017', voiceRx: MHZ(145.960), voiceTx: MHZ(435.250)},
+    {name: 'AO-123', catalog: '61781', voiceRx: MHZ(435.400), voiceTx: MHZ(145.850), ctcss: 670},
     {name: 'JAMX01', catalog: '98248', voiceRx: MHZ(436.500), voiceTx: MHZ(145.950), ctcss: 670, otherRx: MHZ(435.175)},
     {name: 'SO-131', catalog: 'A1101', voiceRx: MHZ(436.888), voiceTx: MHZ(145.925), otherRx: MHZ(436.888)},
     {name: 'RS18S', catalog: '67290', voiceRx: MHZ(437.350)},
