@@ -135,6 +135,7 @@ export const PRESETS = [
     {name: 'SO-131', catalog: 'A1101', voiceRx: MHZ(436.888), voiceTx: MHZ(145.925), aprsRx: MHZ(436.888), aprsTx: MHZ(145.925), otherRx: MHZ(436.888)},
     {name: 'RS18S', catalog: '67290', voiceRx: MHZ(437.350)},
     {name: 'RS38S', catalog: '57189', voiceRx: MHZ(437.825)},
+    {name: 'RS90S', catalog: '67287', voiceRx: MHZ(437.180)},
     {name: 'RS95S', catalog: '67291', voiceRx: MHZ(436.950), voiceTx: MHZ(145.920), ctcss: 670},
     {name: 'UmKA-1', catalog: '57172', voiceRx: MHZ(437.625)},
     // APRS digipeater only (on a schedule)
