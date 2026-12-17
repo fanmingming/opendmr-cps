@@ -2644,7 +2644,10 @@ class Codeplug {
         this.sms = {presets: SMS.readPresets(img), inbox: SMS.readBox(img, 0), outbox: SMS.readBox(img, 1)};
         this.smsPresetsDirty = false;
         this.smsDeletes = []; // records deleted here: written only where the radio still has the same (sms.js)
-        this.channelsPerZone = (img[L.ZONE_FORMAT_CHECK + 15] <= 0x04) ? 80 : 16;
+        // the zones read in the format found (16 channels a zone: the stock CPS's, #86), always stored with 80:
+        // the firmware reads both, and the region is free up to 80 channels a zone in either
+        const channelsRead = (img[L.ZONE_FORMAT_CHECK + 15] <= 0x04) ? L.ZONE_CHANNELS : 16;
+        this.channelsPerZone = L.ZONE_CHANNELS;
         this.general = {
             callsign: readName(img, L.CALLSIGN, 8),
             dmrId: readBcdBigEndian(img, L.DMR_ID) || 0,
@@ -2671,9 +2674,9 @@ class Codeplug {
         this.zones = [];
         for (let i = 0; i < L.ZONES_MAX; i++) {
             if (img[L.ZONES_IN_USE + (i >> 3)] & (1 << (i & 7))) {
-                const at = L.ZONES + (i * (16 + (2 * this.channelsPerZone)));
+                const at = L.ZONES + (i * (16 + (2 * channelsRead)));
                 const channels = [];
-                for (let j = 0; j < this.channelsPerZone; j++) {
+                for (let j = 0; j < channelsRead; j++) {
                     const c = u16(img, at + 16 + (2 * j));
                     if (c === 0) {
                         break;
@@ -3132,7 +3135,7 @@ class Codeplug {
 
         this.vfos.forEach((v, i) => this.writeChannel(v, L.VFO_A + (i * L.CHANNEL_SIZE)));
 
-        // zones: packed from the first slot, in the format read (80 channels a zone for a new codeplug)
+        // zones: packed from the first slot, 80 channels a zone (a codeplug read with 16 converted)
         const size = 16 + (2 * this.channelsPerZone);
         fill(img, L.ZONES_IN_USE, 32, 0);
         for (let i = 0; i < L.ZONES_MAX; i++) {
