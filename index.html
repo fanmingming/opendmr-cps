@@ -1149,7 +1149,7 @@ const GROUPS = [
             c: [[0, 'None', '无', 'Ninguno'], [1, 'Carrier', '载波', 'Portadora'], [2, 'Talker', '呼叫', 'Llamante'], [3, 'Both', '两者', 'Ambos']], when: (g) => g('prompt') !== 0},
         {id: 'talkerBeep', en: 'Talker beep', zh: '呼叫提示音', es: 'Aviso de llamante', o: 13, s: 1, b: [4, 1],
             c: [[0, 'End only', '仅结束', 'Solo fin'], [1, 'Both', '两者', 'Ambos']], when: (g) => (g('prompt') !== 0) && ((g('rxBeep') & 2) !== 0)},
-        {id: 'micDmr', en: 'DMR mic', zh: 'DMR话筒', es: 'Micro DMR', o: 69, s: 1, n: [0, 20], f: (v) => `${v}dB`},
+        {id: 'micDmr', en: 'Digital mic', zh: '数字话筒', es: 'Micro DMR', o: 69, s: 1, n: [0, 20], f: (v) => `${v}dB`},
         {id: 'micFm', en: 'FM mic', zh: 'FM话筒', es: 'Micro FM', o: 70, s: 1, n: [0, 31], f: (v) => String(v)},
         {id: 'voxThreshold', en: 'VOX threshold', zh: '声控门限', es: 'Umbral VOX', o: 93, s: 1, n: [0, 13], f: (v) => (v ? String(v) : ['Off', '关', 'Desactivado'])},
         {id: 'voxTail', en: 'VOX tail', zh: '声控拖尾', es: 'Retardo VOX', o: 94, s: 1, n: [1, 10], f: (v) => `${(v / 2).toFixed(1)}s`,
@@ -2397,6 +2397,8 @@ const TA_TX_TS2_SHIFT = 2;
 const TA_TX = ['Off', 'APRS', 'Text', 'APRS+Text'];
 const FLAG2_TS2 = 0x40;             // byte 49
 const FLAG3_P25_TRUNK = 0x01;       // byte 50: a P25 control channel (OpenDMR codeplug.h codeplug_channel_p25_trunk())
+const FLAG3_NXDN96 = 0x02;          // byte 50: NXDN96, 12.5 kHz (codeplug_channel_nxdn96()); else NXDN48
+const FLAG3_YSF_VW = 0x04;          // byte 50: YSF transmits VW (Voice FR, IMBE) (codeplug_channel_ysf_vw()); else DN
 const FLAG4_VOX = 0x40;             // byte 51
 const FLAG4_ZONE_SKIP = 0x20;
 const FLAG4_ALL_SKIP = 0x10;
@@ -2755,6 +2757,8 @@ class Codeplug {
             wide: (raw[51] & FLAG4_25K) !== 0,
             rxOnly: (raw[51] & FLAG4_RX_ONLY) !== 0,
             p25Trunk: (raw[50] & FLAG3_P25_TRUNK) !== 0, // P25 only: trunk following on it, never transmits
+            nxdn96: (raw[50] & FLAG3_NXDN96) !== 0,      // NXDN only: NXDN96 (12.5 kHz) instead of NXDN48 (6.25 kHz)
+            ysfVw: (raw[50] & FLAG3_YSF_VW) !== 0,       // YSF only: transmits VW instead of DN (both received)
             zoneSkip: (raw[51] & FLAG4_ZONE_SKIP) !== 0,
             allSkip: (raw[51] & FLAG4_ALL_SKIP) !== 0,
             vox: (raw[51] & FLAG4_VOX) !== 0,
@@ -2804,7 +2808,9 @@ class Codeplug {
             raw[44] = ch.colourCode & 0x0F;
         }
         raw[49] = (raw[49] & ~FLAG2_TS2) | ((ch.timeslot === 2) ? FLAG2_TS2 : 0);
-        raw[50] = (raw[50] & ~FLAG3_P25_TRUNK) | ((ch.mode === 'P25' && ch.p25Trunk) ? FLAG3_P25_TRUNK : 0);
+        raw[50] = (raw[50] & ~(FLAG3_P25_TRUNK | FLAG3_NXDN96 | FLAG3_YSF_VW)) |
+            ((ch.mode === 'P25' && ch.p25Trunk) ? FLAG3_P25_TRUNK : 0) | ((ch.mode === 'NXDN' && ch.nxdn96) ? FLAG3_NXDN96 : 0) |
+            ((ch.mode === 'YSF' && ch.ysfVw) ? FLAG3_YSF_VW : 0);
         setU16(raw, 46, ch.contact);
         raw[43] = ch.rxGroup;
         raw[45] = ch.aprs;
@@ -2853,7 +2859,7 @@ class Codeplug {
         return {
             number, name: 'CH' + number, mode: 'FM', rx: 145500000, tx: 145500000, rxTone: '', txTone: '',
             power: 0, tot: 0, colourCode: 1, nac: P25_NAC_DEFAULT, ran: NXDN_RAN_DEFAULT, can: 0, dgid: 0, dstarRepeater: false, timeslot: 1, contact: 0, rxGroup: 0, aprs: 0, wide: true,
-            rxOnly: false, p25Trunk: false, zoneSkip: false, allSkip: false, vox: false, squelch: 0, beep: true, eco: true,
+            rxOnly: false, p25Trunk: false, nxdn96: false, ysfVw: false, zoneSkip: false, allSkip: false, vox: false, squelch: 0, beep: true, eco: true,
             forceDmo: false, dmrId: 0, step: 12500, taTx1: 0, taTx2: 0, latitude: null, longitude: null,
             useLocation: false, raw: null,
         };
@@ -3321,6 +3327,11 @@ const LANG = {
         idReading: 'Reading the ID list…',
         idLoaded: 'ID list:',
         idBadCsv: 'Not an ID list: no ID or callsign column',
+        idNxdnTitle: 'NXDN IDs (optional)',
+        idNxdnIntro: 'For NXDN callers: RadioID\'s NXDN list (about 20,000 IDs, 0.2 MB) is written with the DMR IDs, all of it (the country filter below is for DMR IDs). The radio looks an NXDN caller up among these only. Download nxdn.csv, then open it here. Firmware 0.12.9 and later.',
+        idNxdnDownload: 'Download nxdn.csv (radioid.net)',
+        idNxdnNone: 'No NXDN list (NXDN callers shown by their number or a contact)',
+        idNxdnCount: 'NXDN IDs',
         idOptions: '2. Which IDs',
         idPrefixes: 'Only IDs starting with',
         idPrefixHint: 'IDs start with the country code; separate them with spaces, e.g. 302 310 (Canada, USA); empty: all (some 310,000 worldwide, 3.5 MB: they all fit).',
@@ -3495,6 +3506,14 @@ const LANG = {
         ran: 'RAN',
         ranAny: 'any',
         helpRan: 'NXDN radio access number (0 - 63). Receive: only this RAN, 0 any; transmit: this RAN.',
+        nxdnRate: 'Rate',
+        nxdn48: 'NXDN48 (6.25 kHz)',
+        nxdn96: 'NXDN96 (12.5 kHz)',
+        helpNxdnRate: 'NXDN48: 4800 bps, 6.25 kHz. NXDN96: 9600 bps, 12.5 kHz. Both EHR voice, received and transmitted. The bandwidth follows the rate.',
+        ysfVoice: 'Voice',
+        ysfDn: 'DN (half rate)',
+        ysfVw: 'VW (full rate)',
+        helpYsfVoice: 'What the channel transmits. DN (V/D mode 2): AMBE+2 half-rate voice with data (the caller, GPS). VW (Voice FR): IMBE full-rate voice, better sound, no GPS; for a repeater fixed in VW. Both are received whatever is set. On the radio: the Rate row of the channel details.',
         nxdnId: 'NXDN ID',
         helpNxdnId: 'The radio\'s NXDN ID (1 - 65535, registered apart from the DMR ID). Empty: the DMR ID (its low 16 bits over 65535).',
         secOther: 'Other',
@@ -5054,6 +5073,11 @@ const LANG = {
         idReading: '正在读取 ID 列表…',
         idLoaded: 'ID 列表：',
         idBadCsv: '不是 ID 列表：找不到 ID 或呼号列',
+        idNxdnTitle: 'NXDN ID（可选）',
+        idNxdnIntro: '用于 NXDN 来电：RadioID 的 NXDN 列表（约 2 万条，0.2 MB）和 DMR ID 一起写入，全部写入（下面的国家筛选只管 DMR ID）。电台只在这些里查 NXDN 呼叫方。先下载 nxdn.csv，再在这里打开。需要固件 0.12.9 及以后。',
+        idNxdnDownload: '下载 nxdn.csv（radioid.net）',
+        idNxdnNone: '没有 NXDN 列表（NXDN 来电显示号码或联系人）',
+        idNxdnCount: 'NXDN ID',
         idOptions: '② 存哪些 ID',
         idPrefixes: '只要这些开头的 ID',
         idPrefixHint: 'ID 的开头是国家代码，用空格分开，例如 302 460（加拿大、中国）；空着就是全部（全世界约 31 万条，3.5 MB，都存得下）。',
@@ -5228,6 +5252,14 @@ const LANG = {
         ran: 'RAN',
         ranAny: '全部',
         helpRan: 'NXDN 的无线接入号（0 - 63）。接收只收相同 RAN 的信号，0 收全部；发射用这个 RAN。',
+        nxdnRate: '速率',
+        nxdn48: 'NXDN48（6.25 kHz）',
+        nxdn96: 'NXDN96（12.5 kHz）',
+        helpNxdnRate: 'NXDN48：4800 bps，6.25 kHz。NXDN96：9600 bps，12.5 kHz。都是 EHR 语音，可收可发。带宽随速率而定。',
+        ysfVoice: '语音',
+        ysfDn: 'DN（半速率）',
+        ysfVw: 'VW（全速率）',
+        helpYsfVoice: '信道发射用哪一种。DN（V/D 模式 2）：AMBE+2 半速率语音，带数据（呼号、GPS）。VW（Voice FR）：IMBE 全速率语音，音质更好，不带 GPS；中继固定在 VW 时用。两种都能收，和这里的设置无关。电台上：信道详情的「速率」一行。',
         nxdnId: 'NXDN ID',
         helpNxdnId: 'NXDN 的本机 ID（1 - 65535，和 DMR ID 分开注册）。留空：用 DMR ID（大于 65535 时取低 16 位）。',
         secOther: '其他',
@@ -6192,12 +6224,17 @@ function clip(text, limit = 60) {
     return chars.join('');
 }
 
-// The records from parseCsv() entries: IDs of 7 digits, the last entry of an ID, sorted by ID; [id, callsign, name,
-// city, state, country] with the texts as the radio shows them
+// The NXDN IDs (RadioID's nxdn.csv): 1 - 65535, below the DMR IDs; the firmware looks an NXDN caller up among them
+// only, a DMR or P25 one from 1000000 only (OpenDMR dmr_ids.h DMR_IDS_NXDN, #401)
+const NXDN_LAST = 65535;
+
+// The records from parseCsv() entries: IDs of 7 digits (an entry with nxdn: 1 - NXDN_LAST), the last entry of an ID,
+// sorted by ID; [id, callsign, name, city, state, country] with the texts as the radio shows them
 function records(entries) {
     const byId = new Map();
     for (const e of entries) {
-        if (!Number.isInteger(e.id) || e.id < 1000000 || e.id > 9999999) {
+        const [first, last] = e.nxdn ? [1, NXDN_LAST] : [1000000, 9999999];
+        if (!Number.isInteger(e.id) || e.id < first || e.id > last) {
             continue;
         }
         const [name, city, state, country] = [e.given ?? e.name, e.city, e.state, e.country]
@@ -6640,7 +6677,7 @@ function crc32(bytes) {
     return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
-return {WINDOW_SIZE, SECTOR, HEADER_AT, MAX_SIZE, asciiFold, records, build, sectors, crc32};
+return {WINDOW_SIZE, SECTOR, HEADER_AT, MAX_SIZE, asciiFold, NXDN_LAST, records, build, sectors, crc32};
 })();
 
 // ---- js/radio/link.js ----
@@ -8862,7 +8899,7 @@ return {createFlasher};
 // ---- js/version.js ----
 const __version = (() => {
 // The version of this editor (CHANGELOG.md; tagged v<VERSION> in git)
-const VERSION = '0.14.4';
+const VERSION = '0.14.5';
 
 return {VERSION};
 })();
@@ -9257,7 +9294,7 @@ const CHANNEL_HEADER = ['Channel Number', 'Channel Name', 'Channel Type', 'Rx Fr
     'Bandwidth (kHz)', 'Colour Code', 'Timeslot', 'Contact', 'TG List', 'DMR ID', 'TS1_TA_Tx', 'TS2_TA_Tx ID',
     'RX Tone', 'TX Tone', 'Squelch', 'Power', 'Rx Only', 'Zone Skip', 'All Skip', 'TOT', 'VOX', 'No Beep', 'No Eco',
     'APRS', 'Latitude', 'Longitude', 'Use Location',
-    'NAC', 'Step (kHz)', 'Force DMO', 'RAN', 'CAN', 'DG-ID', 'P25 Trunk', 'D-STAR Repeater']; // OpenDMR's
+    'NAC', 'Step (kHz)', 'Force DMO', 'RAN', 'CAN', 'DG-ID', 'P25 Trunk', 'D-STAR Repeater', 'NXDN Rate', 'YSF Voice']; // OpenDMR's
 
 function squelchText(sql) {
     if (sql === 0) {
@@ -9296,6 +9333,8 @@ function channelRow(ch, cp) {
         ch.mode === 'YSF' ? ch.dgid : '',
         ch.mode === 'P25' ? yesNo(ch.p25Trunk) : '',
         ch.mode === 'D-STAR' ? yesNo(ch.dstarRepeater) : '',
+        ch.mode === 'NXDN' ? (ch.nxdn96 ? '96' : '48') : '',
+        ch.mode === 'YSF' ? (ch.ysfVw ? 'VW' : 'DN') : '',
     ];
 }
 
@@ -9823,6 +9862,8 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             ch.dgid = dgid === '' ? 0 : number(dgid, 0, YSF_DGID_MAX);
             ch.p25Trunk = (ch.mode === 'P25') && bool(r.cell('P25 Trunk'));
             ch.dstarRepeater = (ch.mode === 'D-STAR') && bool(r.cell('D-STAR Repeater'));
+            ch.nxdn96 = (ch.mode === 'NXDN') && (r.cell('NXDN Rate').trim() === '96'); // '48' or missing: NXDN48
+            ch.ysfVw = (ch.mode === 'YSF') && (r.cell('YSF Voice').trim().toUpperCase() === 'VW'); // 'DN' or missing: DN
             imported.push(ch);
         });
         sameNames(imported, tables.channels.file, report);
@@ -11660,8 +11701,12 @@ function channelEditor(ch, opts) {
                 m17 ? field(t('m17Dst'), el('span', {class: 'dim'}, t('m17DstAll')), {help: 'helpM17Dst'}) : null,
                 nxdn ? field(t('ran'), select([...Array(NXDN_RAN_MAX + 1).keys()].map((i) => [i, i === 0 ? `0 (${t('ranAny')})` : i]),
                     ch.ran, (v) => set('ran')(+v)), {help: 'helpRan'}) : null,
+                nxdn ? field(t('nxdnRate'), select([[0, t('nxdn48')], [1, t('nxdn96')]], ch.nxdn96 ? 1 : 0,
+                    (v) => set('nxdn96')(v === '1')), {help: 'helpNxdnRate'}) : null,
                 ysf ? field(t('dgid'), valueInput(ch.dgid, set('dgid'), intRange(0, YSF_DGID_MAX)),
                     {help: 'helpDgid'}) : null,
+                ysf ? field(t('ysfVoice'), select([[0, t('ysfDn')], [1, t('ysfVw')]], ch.ysfVw ? 1 : 0,
+                    (v) => set('ysfVw')(v === '1')), {help: 'helpYsfVoice'}) : null,
                 dstar ? check(t('dstarViaRepeater'), ch.dstarRepeater, set('dstarRepeater'), 'helpDstarViaRepeater') : null,
                 (nxdn || m17 || ysf || dstar) ? null : p25 ? field(t('nac'), valueInput(ch.nac, set('nac'), (s) => {
                     const hex = s.trim().split(/\s/)[0];
@@ -11840,6 +11885,8 @@ function viewChannels(main) {
         el('td', {},
             ch.rxOnly ? el('span', {class: 'tag'}, t('rxOnly')) : null,
             (ch.mode === 'P25' && ch.p25Trunk) ? el('span', {class: 'tag'}, t('p25Trunk')) : null,
+            (ch.mode === 'NXDN' && ch.nxdn96) ? el('span', {class: 'tag'}, 'NXDN96') : null,
+            (ch.mode === 'YSF' && ch.ysfVw) ? el('span', {class: 'tag'}, 'VW') : null,
             (ch.mode === 'FM' && ch.wide) ? el('span', {class: 'tag'}, '25k') : null));
         ch.row = tr;
         return tr;
@@ -12465,6 +12512,7 @@ const CODE = new Map([...DECOMPRESS].map((c, i) => [c, i]));
 // and the ContactLists copy on GitHub the CPS downloaded until 0.8.0 is gone: opendmr-cps#5)
 const {COUNTRY_OF_CODE} = __codeplug_countries;
 const RADIOID_CSV = 'https://radioid.net/static/user.csv';
+const RADIOID_NXDN_CSV = 'https://radioid.net/static/nxdn.csv'; // the NXDN IDs, the same columns
 
 const compressSize = (n) => (Math.floor(n / 4) * 3) + (n % 4);
 const recordLength = (textLength) => 3 + compressSize(textLength);
@@ -12629,7 +12677,7 @@ function build(entries, textLength, withCity) {
     return {count, bytes: buf.length, sectors};
 }
 
-return {AREA_1, AREA_1_SPACE, AREA_2, WINDOW_END, HEADER, TEXT_LENGTHS, DEFAULT_TEXT_LENGTH, SECTOR, RADIOID_CSV, compressSize, recordLength, capacity, parseCsv, entryText, radioText, select, build};
+return {AREA_1, AREA_1_SPACE, AREA_2, WINDOW_END, HEADER, TEXT_LENGTHS, DEFAULT_TEXT_LENGTH, SECTOR, RADIOID_CSV, RADIOID_NXDN_CSV, compressSize, recordLength, capacity, parseCsv, entryText, radioText, select, build};
 })();
 
 // ---- js/ui/pages/dmrids.js ----
@@ -12647,13 +12695,15 @@ const {app, linkFree, online, render, setConnected} = __ui_state;
 const ID_WRITE_SPEED = 9000;   // the old format: bytes a second over the cable (measured: 300 KB in 32 s)
 const ODDB_WRITE_SPEED = 18000; // ours, at 750000 baud (measured with id_db.py: 3.5 MB in about 3 minutes)
 let dmrDb = null; // the ID list loaded: {entries, source}
+let nxdnDb = null; // RadioID's NXDN IDs loaded (optional, #401): {entries, source}, the entries marked nxdn
 // prefixes: the IDs kept; textLength / withCity: the OpenGD77 format for a firmware before 0.4.0, its CPS's defaults
 // (not shown: our format has neither)
 const dmrIdOptions = {textLength: DMR.DEFAULT_TEXT_LENGTH, withCity: false, prefixes: ''};
 let dmrIdBusy = false;
 let oddbCache = null; // {key, db, error}: our database of the list and prefixes (built in a few seconds)
 
-async function loadDmrIds(file) {
+// nxdn: the NXDN list (its IDs 1 - 65535), else the DMR one
+async function loadDmrIds(file, nxdn = false) {
     status(t('idReading'));
     try {
         const text = await file.text();
@@ -12663,7 +12713,12 @@ async function loadDmrIds(file) {
         } catch (e) {
             throw new Error(t('idBadCsv'));
         }
-        dmrDb = {entries, source: file.name};
+        if (nxdn) {
+            entries = entries.filter((e) => e.id <= ODDB.NXDN_LAST).map((e) => ({...e, nxdn: true}));
+            nxdnDb = {entries, source: file.name};
+        } else {
+            dmrDb = {entries, source: file.name};
+        }
         oddbCache = null;
         status(`${t('idLoaded')} ${entries.length} ${t('idEntries')}`);
     } catch (e) {
@@ -12679,18 +12734,20 @@ function dmrIdPrefixes() {
     return dmrIdOptions.prefixes.split(/[\s,;]+/).filter((p) => /^\d+$/.test(p));
 }
 
-// Our database of the list (firmware 0.4.0 and later): built once for the list and the prefixes
+// Our database of the lists (firmware 0.4.0 and later): built once for the lists and the prefixes. The NXDN IDs all
+// of them (their numbers have no country prefix), below the DMR ones
 function oddbPlan() {
-    if (!dmrDb) {
+    if (!dmrDb && !nxdnDb) {
         return null;
     }
     const prefixes = dmrIdPrefixes();
     const key = prefixes.join(' ');
-    if (oddbCache?.key !== key || oddbCache.list !== dmrDb) {
-        const entries = prefixes.length
-            ? dmrDb.entries.filter((e) => prefixes.some((p) => String(e.id).startsWith(p))) : dmrDb.entries;
+    if (oddbCache?.key !== key || oddbCache.list !== dmrDb || oddbCache.nxdn !== nxdnDb) {
+        const dmr = dmrDb?.entries ?? [];
+        const entries = [...(nxdnDb?.entries ?? []),
+            ...(prefixes.length ? dmr.filter((e) => prefixes.some((p) => String(e.id).startsWith(p))) : dmr)];
         const rows = ODDB.records(entries);
-        oddbCache = {key, list: dmrDb, rows, db: null, error: null};
+        oddbCache = {key, list: dmrDb, nxdn: nxdnDb, rows, db: null, error: null};
         try {
             oddbCache.db = rows.length ? ODDB.build(rows) : null;
         } catch (e) {
@@ -12759,7 +12816,7 @@ async function writeOldFormat(plan) {
 }
 
 async function writeDmrIds() {
-    if (!online() || !dmrDb || dmrIdBusy || !linkFree()) {
+    if (!online() || !(dmrDb || nxdnDb) || dmrIdBusy || !linkFree()) {
         return;
     }
     dmrIdBusy = true;
@@ -12781,10 +12838,10 @@ async function writeDmrIds() {
             transferStarted = true;
             const written = await writeOddb(plan.db);
             status(`${t('idWritten')}: ${plan.db.records} ${t('idEntries')} (${written} ${t('idSectorsChanged')})`);
-        } else {
+        } else { // OpenGD77's format: DMR IDs only
             const plan = dmrIdPlan();
             if (!plan.count) {
-                return;
+                throw new Error(t('idNone'));
             }
             if (!window.confirm(t('idWriteConfirmOld').replace('{n}', plan.count).replace('{m}', plan.minutes))) {
                 return;
@@ -12840,13 +12897,24 @@ function viewDmrIds(main) {
                 el('p', {class: 'id-loaded'}, dmrDb ? `${dmrDb.entries.length} ${t('idEntries')} · ${dmrDb.source}`
                     : t('idNone'))),
             el('div', {class: 'card form-card'},
+                el('h3', {class: 'card-title'}, t('idNxdnTitle')),
+                el('p', {class: 'muted'}, t('idNxdnIntro')),
+                el('div', {class: 'id-sources'},
+                    button(t('idNxdnDownload'), 'download',
+                        () => window.open(DMR.RADIOID_NXDN_CSV, '_blank', 'noopener')),
+                    button(t('idOpenCsv'), 'open',
+                        () => pickFiles({accept: '.csv,text/csv'}, ([file]) => loadDmrIds(file, true)))),
+                el('p', {class: 'id-loaded'}, nxdnDb ? `${nxdnDb.entries.length} ${t('idEntries')} · ${nxdnDb.source}`
+                    : t('idNxdnNone'))),
+            el('div', {class: 'card form-card'},
                 el('h3', {class: 'card-title'}, t('idOptions')),
                 el('div', {class: 'fields'}, field(t('idPrefixes'), prefixInput)),
                 el('p', {class: 'muted id-hint'}, t('idPrefixHint'))),
             el('div', {class: 'card form-card'},
                 el('h3', {class: 'card-title'}, t('idSummary')),
-                dmrDb ? el('dl', {class: 'info'},
+                (dmrDb || nxdnDb) ? el('dl', {class: 'info'},
                     el('dt', {}, t('idSelected')), el('dd', {}, db ? db.records : '–'),
+                    nxdnDb ? [el('dt', {}, t('idNxdnCount')), el('dd', {}, nxdnDb.entries.length)] : null,
                     el('dt', {}, t('idCountries')), el('dd', {}, db ? db.countries : '–'),
                     el('dt', {}, t('idSize')), el('dd', {}, db ? mb(db.body.length + db.header.length) : '–'),
                     el('dt', {}, t('idTime')), el('dd', {}, db ? t('idMinutesNew').replace('{m}', oddbMinutes(db)) : '–'))
@@ -12857,7 +12925,7 @@ function viewDmrIds(main) {
                     samples.map((r) => el('div', {class: 'id-sample'}, el('span', {class: 'dim'}, r[0]), ' ', shown(r))))
                     : null,
                 el('div', {class: 'id-write'},
-                    el('button', {class: 'primary', disabled: !online() || dmrIdBusy || !dmrDb || (!db && !old.count),
+                    el('button', {class: 'primary', disabled: !online() || dmrIdBusy || !(dmrDb || nxdnDb) || (!db && !old.count),
                         onclick: writeDmrIds}, icon('upload'), t('idWrite')),
                     online() ? null : el('span', {class: 'muted'}, t('idConnectFirst'))),
                 el('p', {class: 'muted id-hint'}, t('idFirmwareNote')))));
