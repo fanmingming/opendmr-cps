@@ -85,6 +85,8 @@ function channelEditor(ch, opts) {
                     (v) => set('nxdn96')(v === '1')), {help: 'helpNxdnRate'}) : null,
                 ysf ? field(t('dgid'), valueInput(ch.dgid, set('dgid'), intRange(0, YSF_DGID_MAX)),
                     {help: 'helpDgid'}) : null,
+                ysf ? field(t('ysfVoice'), select([[0, t('ysfDn')], [1, t('ysfVw')]], ch.ysfVw ? 1 : 0,
+                    (v) => set('ysfVw')(v === '1')), {help: 'helpYsfVoice'}) : null,
                 dstar ? check(t('dstarViaRepeater'), ch.dstarRepeater, set('dstarRepeater'), 'helpDstarViaRepeater') : null,
                 (nxdn || m17 || ysf || dstar) ? null : p25 ? field(t('nac'), valueInput(ch.nac, set('nac'), (s) => {
                     const hex = s.trim().split(/\s/)[0];
@@ -264,6 +266,7 @@ export function viewChannels(main) {
             ch.rxOnly ? el('span', {class: 'tag'}, t('rxOnly')) : null,
             (ch.mode === 'P25' && ch.p25Trunk) ? el('span', {class: 'tag'}, t('p25Trunk')) : null,
             (ch.mode === 'NXDN' && ch.nxdn96) ? el('span', {class: 'tag'}, 'NXDN96') : null,
+            (ch.mode === 'YSF' && ch.ysfVw) ? el('span', {class: 'tag'}, 'VW') : null,
             (ch.mode === 'FM' && ch.wide) ? el('span', {class: 'tag'}, '25k') : null));
         ch.row = tr;
         return tr;
