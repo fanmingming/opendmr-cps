@@ -81,6 +81,8 @@ function channelEditor(ch, opts) {
                 m17 ? field(t('m17Dst'), el('span', {class: 'dim'}, t('m17DstAll')), {help: 'helpM17Dst'}) : null,
                 nxdn ? field(t('ran'), select([...Array(NXDN_RAN_MAX + 1).keys()].map((i) => [i, i === 0 ? `0 (${t('ranAny')})` : i]),
                     ch.ran, (v) => set('ran')(+v)), {help: 'helpRan'}) : null,
+                nxdn ? field(t('nxdnRate'), select([[0, t('nxdn48')], [1, t('nxdn96')]], ch.nxdn96 ? 1 : 0,
+                    (v) => set('nxdn96')(v === '1')), {help: 'helpNxdnRate'}) : null,
                 ysf ? field(t('dgid'), valueInput(ch.dgid, set('dgid'), intRange(0, YSF_DGID_MAX)),
                     {help: 'helpDgid'}) : null,
                 dstar ? check(t('dstarViaRepeater'), ch.dstarRepeater, set('dstarRepeater'), 'helpDstarViaRepeater') : null,
@@ -261,6 +263,7 @@ export function viewChannels(main) {
         el('td', {},
             ch.rxOnly ? el('span', {class: 'tag'}, t('rxOnly')) : null,
             (ch.mode === 'P25' && ch.p25Trunk) ? el('span', {class: 'tag'}, t('p25Trunk')) : null,
+            (ch.mode === 'NXDN' && ch.nxdn96) ? el('span', {class: 'tag'}, 'NXDN96') : null,
             (ch.mode === 'FM' && ch.wide) ? el('span', {class: 'tag'}, '25k') : null));
         ch.row = tr;
         return tr;
