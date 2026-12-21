@@ -100,7 +100,9 @@ const ANALOG_MODE_INDEX = {AM: 1, USB: 2, LSB: 3};
 export const CALL_TYPES = ['group', 'private', 'all'];
 // The firmware's levels: 1W / 4W / 10W the stock Low / Middle / High of the factory table, the others between
 export const POWER_LEVELS = ['50mW', '500mW', '1W', '2W', '3W', '4W', '5W', '7W', '10W', '+W-'];
-export const STEPS_HZ = [2500, 5000, 6250, 10000, 12500, 25000, 30000, 50000];
+// The VFO steps by their index (OpenDMR vfo_screen.c steps[]); 8.33 kHz last: 25 kHz in three, from channel numbers
+// in the radio (OpenDMR #636)
+export const STEPS_HZ = [2500, 5000, 6250, 10000, 12500, 25000, 30000, 50000, 8333];
 export const CTCSS = [670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148, 1188,
     1230, 1273, 1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679, 1713, 1738, 1773, 1799, 1835, 1862, 1899,
     1928, 1966, 1995, 2035, 2065, 2107, 2181, 2257, 2291, 2336, 2418, 2503, 2541];
