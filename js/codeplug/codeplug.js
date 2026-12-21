@@ -114,11 +114,19 @@ export const DCS = [0x023, 0x025, 0x026, 0x031, 0x032, 0x036, 0x043, 0x047, 0x05
     0x532, 0x546, 0x565, 0x606, 0x612, 0x624, 0x627, 0x631, 0x632, 0x654, 0x662, 0x664, 0x703, 0x712,
     0x723, 0x731, 0x732, 0x734, 0x743, 0x754];
 
-// Radio bands (codeplug.c bands[]), Hz: the airband receive only (the radio refuses to transmit there)
-export const BANDS = [[108000000, 136997500], [137000000, 180000000], [200000000, 279975000], [280000000, 520000000]];
+// Radio bands (codeplug.c bands[]), Hz, and whether the radio transmits there: 16 - 137, 180 - 200 and 520 - 628 MHz
+// receive only (the radio refuses to transmit there; the front end is deaf far from 2 m and 70 cm, #635)
+export const BANDS = [
+    [16000000, 136997500, false], [137000000, 180000000, true], [180002500, 199997500, false],
+    [200000000, 279975000, true], [280000000, 520000000, true], [520002500, 628000000, false],
+];
 
 export function frequencyValid(hz) {
     return BANDS.some(([lo, hi]) => (hz >= lo) && (hz <= hi));
+}
+
+export function frequencyCanTransmit(hz) {
+    return BANDS.some(([lo, hi, tx]) => tx && (hz >= lo) && (hz <= hi));
 }
 
 // VFO frequencies locked out of the scans for good (OpenDMR app/scan.c, a custom data block "DT" 5): the count, then

@@ -97,7 +97,7 @@ export const LANG = {
         codeplugReview: '写入前检查',
         codeplugReviewHelp: '有些内容看起来不对：改正后再写，或者确实如此就仍然写入。',
         checkRxFrequency: '{name}：接收频率不在电台的频段内',
-        checkTxFrequency: '{name}：发射频率不在电台的频段内',
+        checkTxFrequency: '{name}：发射频率不在电台的发射频段内',
         checkMissingContact: '{name}：它的联系人在通讯录里不存在',
         checkNac: '{name}：NAC 不在 000 到 FFF 之间',
         checkZoneChannel: '区域 {name}：信道 {number} 不存在',
