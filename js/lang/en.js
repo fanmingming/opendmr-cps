@@ -97,7 +97,7 @@ export const LANG = {
         codeplugReview: 'Review before writing',
         codeplugReviewHelp: 'Some entries look wrong: fix them, or write anyway if they are meant so.',
         checkRxFrequency: '{name}: the Rx frequency is outside the radio’s bands',
-        checkTxFrequency: '{name}: the Tx frequency is outside the radio’s bands',
+        checkTxFrequency: '{name}: the Tx frequency is outside the radio’s transmit bands',
         checkMissingContact: '{name}: its contact is not in the contacts',
         checkNac: '{name}: the NAC is not 000 to FFF',
         checkZoneChannel: 'Zone {name}: channel {number} does not exist',
