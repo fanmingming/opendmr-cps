@@ -208,6 +208,7 @@ export const LANG = {
         uplink: '上行（发）',
         voice: '话音',
         armTone: '激活亚音',
+        satDigitalMode: '数字模式',
         otherFreq: '其他',
         epoch: '历元',
         useTle: '使用这组 TLE',

@@ -208,6 +208,7 @@ export const LANG = {
         uplink: 'Uplink (Tx)',
         voice: 'Voice',
         armTone: 'Arm tone',
+        satDigitalMode: 'Digital mode',
         otherFreq: 'Other',
         epoch: 'Epoch',
         useTle: 'Use this TLE',
