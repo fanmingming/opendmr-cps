@@ -578,7 +578,7 @@ export const LANG = {
         flUpdateDone: 'Firmware updated',
         flAdvanced: 'Advanced',
         flInstallAll: 'Rewrite the whole firmware area',
-        flUseOther: 'Use another firmware file…',
+        flUseOther: 'Use other firmware files… (opendmr.bin + opendmr_data.bin)',
         flFirmware: 'Firmware',
         flNotFromRelease: 'not the folder\'s',
         flNoFirmware: 'No firmware yet: choose the OpenDMR folder',
