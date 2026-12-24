@@ -578,7 +578,7 @@ export const LANG = {
         flUpdateDone: '固件更新完成',
         flAdvanced: '高级',
         flInstallAll: '全部重写固件区',
-        flUseOther: '用其他固件文件…',
+        flUseOther: '用其他固件文件…（opendmr.bin + opendmr_data.bin）',
         flFirmware: '固件',
         flNotFromRelease: '不是目录里的',
         flNoFirmware: '还没有固件：先选择 OpenDMR 目录',
