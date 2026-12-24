@@ -1,6 +1,7 @@
 // The general page
 
 import * as BOOT from '../../codeplug/boot_image.js';
+import * as UT from '../../codeplug/user_tones.js';
 import {t} from '../../i18n.js';
 import {VERSION} from '../../version.js';
 import {button, check, el, field, intRange, nameInput, pageHead, pickFiles, select, toast, valueInput} from '../dom.js';
@@ -128,6 +129,42 @@ function dstarCard() {
             field(t('dstarMessage'), asciiInput(d.message, 20, (v) => (d.message = v.replace(/ +$/, '')), false))));
 }
 
+// The user's tones (a custom data block, OpenDMR #364): each a list of Hz/ms notes; empty: the radio's built-in tone
+// (talk permit: none, then only DMR's start beep option). Heard here with Play, a preset to start from
+function userTonesCard() {
+    const tones = app.codeplug.userTones;
+    const labels = {boot: 'toneBoot', talkPermit: 'toneTalkPermit', lowBattery: 'toneLowBattery'};
+    const row = (slot) => {
+        const input = el('input', {value: UT.format(tones[slot]), spellcheck: false, placeholder: t('toneBuiltIn')});
+        const set = (notes) => {
+            tones[slot] = notes;
+            input.value = UT.format(notes);
+            input.classList.remove('invalid');
+            checkUnsaved();
+        };
+        input.addEventListener('change', () => {
+            const notes = UT.parse(input.value.trim());
+            if (notes === null) {
+                input.classList.add('invalid');
+                toast(t('toneBad'));
+                return;
+            }
+            set(notes);
+        });
+        return el('div', {class: 'field wide'},
+            el('label', {}, t(labels[slot])),
+            input,
+            el('div', {class: 'id-sources', style: 'margin-top:4px'},
+                button(t('tonePlay'), null, () => UT.play(tones[slot].length ? tones[slot] : UT.PRESETS[slot]), 'ghost'),
+                button(t('tonePreset'), null, () => set(UT.PRESETS[slot].map((n) => [...n])), 'ghost'),
+                button(t('toneClear'), null, () => set([]), 'ghost')));
+    };
+    return el('div', {class: 'card form-card'},
+        el('h3', {class: 'card-title'}, t('tonesTitle')),
+        el('p', {class: 'muted'}, t('tonesIntro')),
+        el('div', {class: 'fields'}, ...UT.SLOTS.map(row)));
+}
+
 export function viewGeneral(main) {
     const g = app.codeplug.general;
     const info = app.radio ? [
@@ -147,6 +184,7 @@ export function viewGeneral(main) {
                         (s) => (s === '' ? 0 : intRange(1, 65535)(s)), (v) => v || ''), {help: 'helpNxdnId'}))),
             dstarCard(),
             bootImageCard(),
+            userTonesCard(),
             el('div', {class: 'card form-card'},
                 el('h3', {class: 'card-title'}, t('radioInfo')),
                 info ? el('dl', {class: 'info'}, info.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))

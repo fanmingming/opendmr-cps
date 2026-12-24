@@ -10,6 +10,7 @@ import {RadioSettings} from './settings.js';
 import * as SAT from './satellites.js';
 import * as TH from './themes.js';
 import * as BOOT from './boot_image.js';
+import * as UT from './user_tones.js';
 
 export const MODES = ['FM', 'DMR', 'P25', 'NXDN', 'M17', 'YSF', 'D-STAR', 'TETRA', 'AM', 'USB', 'LSB'];
 export const DIGITAL_MODES = ['DMR', 'P25', 'NXDN', 'M17', 'YSF', 'D-STAR', 'TETRA'];
@@ -372,6 +373,11 @@ export class Codeplug {
         this.dstar = readDstarSettings((dstarBlock && dstarBlock.length === DSTAR_BLOCK_LENGTH) ?
             img.subarray(dstarBlock.data, dstarBlock.data + DSTAR_BLOCK_LENGTH) : null);
         this.dstarRead = JSON.stringify(this.dstar);
+        const tonesBlock = this.findCustomBlock(UT.BLOCK_TYPE);
+        this.userTones = UT.read((tonesBlock && tonesBlock.length === UT.BLOCK_LENGTH) ?
+            img.subarray(tonesBlock.data, tonesBlock.data + UT.BLOCK_LENGTH) : null);
+        this.userTonesRead = JSON.stringify(this.userTones);
+        this.hadUserTonesBlock = !!tonesBlock;
         const langBlock = this.findCustomBlock(LANGUAGE_BLOCK_TYPE);
         const oldLangBlock = this.findCustomBlock(OLD_LANGUAGE_BLOCK_TYPE);
         if (langBlock && langBlock.length === LANGUAGE_BLOCK_LENGTH && img[langBlock.data] === 1) {
@@ -650,6 +656,12 @@ export class Codeplug {
 
     // A custom data block (custom_data.c find_block): {at: its header, data, length}; type EMPTY: the first free
     // place; null: none, or no "OpenGD77" header
+    // The user's tones changed (and something to store: tones, or a block to empty)
+    userTonesPending() {
+        return (JSON.stringify(this.userTones) !== this.userTonesRead) &&
+            (this.hadUserTonesBlock || !UT.isEmpty(this.userTones));
+    }
+
     findCustomBlock(type, img = this.img, from = L.CUSTOM_DATA + 12) {
         if (new TextDecoder().decode(img.subarray(L.CUSTOM_DATA, L.CUSTOM_DATA + 8)) !== 'OpenGD77') {
             return null;
@@ -798,6 +810,9 @@ export class Codeplug {
         if (JSON.stringify(this.dstar) !== this.dstarRead) {
             out.push({type: DSTAR_BLOCK_TYPE, length: DSTAR_BLOCK_LENGTH});
         }
+        if (this.userTonesPending()) {
+            out.push({type: UT.BLOCK_TYPE, length: UT.BLOCK_LENGTH});
+        }
         if (this.settings.languageDirty || this.settings.language !== this.languageRead) {
             out.push({type: LANGUAGE_BLOCK_TYPE, length: LANGUAGE_BLOCK_LENGTH});
         }
@@ -842,6 +857,11 @@ export class Codeplug {
         if (JSON.stringify(this.dstar) !== this.dstarRead) { // no block made while nothing is changed
             this.storeCustomBlock(DSTAR_BLOCK_TYPE, writeDstarSettings(this.dstar), 'D-STAR settings');
             this.dstarRead = JSON.stringify(this.dstar);
+        }
+        if (this.userTonesPending()) { // no block made for no tones unless one was there
+            this.storeCustomBlock(UT.BLOCK_TYPE, UT.write(this.userTones), 'user tones');
+            this.userTonesRead = JSON.stringify(this.userTones);
+            this.hadUserTonesBlock = true;
         }
         if (this.settings.languageDirty || this.settings.language !== this.languageRead) {
             const block = new Uint8Array(LANGUAGE_BLOCK_LENGTH);
