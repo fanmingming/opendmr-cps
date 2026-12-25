@@ -37,10 +37,10 @@ export const GROUPS = [
             f: (v) => `${v > 5 ? '+' : v < 5 ? '-' : ''}${(Math.abs(v - 5) / 10).toFixed(1)}V`},
         {id: 'eco', en: 'Eco level', zh: '省电级别', es: 'Nivel de ahorro', o: 101, s: 1, n: [0, 5], f: (v) => String(v)},
         {id: 'safePowerOn', en: 'Safe power-on', zh: '安全开机', es: 'Encendido seguro', o: 36, s: 4, b: [14, 1], c: ONOFF},
-        {id: 'apo', en: 'Auto power-off', zh: '自动关机', es: 'Auto apagado', o: 102, s: 1,
+        {id: 'apo', en: 'Auto sleep', zh: '自动睡眠', es: 'Auto sleep', o: 102, s: 1, // the firmware sleeps (screen, receiver off; a key wakes it)
             c: [[0, 'No', '否', 'No'], [1, '30 min', '30 分钟', '30 min'], [2, '60 min', '60 分钟', '60 min'], [3, '90 min', '90 分钟', '90 min'],
                 [4, '120 min', '120 分钟', '120 min'], [6, '180 min', '180 分钟', '180 min']]},
-        {id: 'apoRf', en: 'APO with RF', zh: '关机含射频', es: 'Apagado con RF', o: 36, s: 4, b: [13, 1], c: [[0, 'No', '否', 'No'], [1, 'Yes', '是', 'Sí']],
+        {id: 'apoRf', en: 'Sleep: RF is activity', zh: '睡眠：信号算操作', es: 'Sleep: RF is activity', o: 36, s: 4, b: [13, 1], c: [[0, 'No', '否', 'No'], [1, 'Yes', '是', 'Sí']],
             when: (g) => g('apo') !== 0},
         {id: 'satellite', en: 'Satellite', zh: '卫星', es: 'Satélite', o: 36, s: 4, b: [9, 1], c: [[0, 'Manual', '手动', 'Manual'], [1, 'Auto', '自动', 'Automático']]},
         {id: 'gps', en: 'GPS', zh: 'GPS', es: 'GPS', o: 106, s: 1, c: [[0, 'Not detected', '未检测到', 'No detectado'], [1, 'Off', '关', 'Desactivado'], [2, 'On', '开', 'Activado'], [3, 'NMEA', 'NMEA', 'NMEA']]},
