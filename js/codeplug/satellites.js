@@ -138,6 +138,7 @@ export const PRESETS = [
     {name: 'AO-123', catalog: '61781', voiceRx: MHZ(435.400), voiceTx: MHZ(145.850), ctcss: 670},
     {name: 'JAMX01', catalog: 'A0470', voiceRx: MHZ(436.500), voiceTx: MHZ(145.950), ctcss: 670, otherRx: MHZ(435.175)},
     {name: 'SO-131', catalog: 'A1101', voiceRx: MHZ(436.888), voiceTx: MHZ(145.925), aprsRx: MHZ(436.888), aprsTx: MHZ(145.925), otherRx: MHZ(436.888)},
+    {name: 'IO-86', catalog: '40931', voiceRx: MHZ(435.880), voiceTx: MHZ(145.880), ctcss: 885},
     {name: 'RS18S', catalog: '67290', voiceRx: MHZ(437.350)},
     {name: 'RS38S', catalog: '57189', voiceRx: MHZ(437.825)},
     {name: 'RS90S', catalog: '67287', voiceRx: MHZ(437.180)},
