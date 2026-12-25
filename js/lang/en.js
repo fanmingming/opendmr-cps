@@ -104,7 +104,7 @@ export const LANG = {
         checkGroupContact: 'TG list {name}: contact {number} does not exist',
         writeAnyway: 'Write anyway',
         zoneFull: 'A zone holds at most 80 channels',
-        listFull: 'A TG list holds at most 32 contacts',
+        listFull: 'A TG list holds at most 64 contacts',
         filter: 'Filter',
         count: 'Count',
         vfo: 'VFO',

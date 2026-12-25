@@ -12,6 +12,7 @@ import * as TH from './themes.js';
 import * as BOOT from './boot_image.js';
 import * as UT from './user_tones.js';
 import * as DL from './dstar_lists.js';
+import * as TG from './tg_more.js';
 
 export const MODES = ['FM', 'DMR', 'P25', 'NXDN', 'M17', 'YSF', 'D-STAR', 'TETRA', 'AM', 'USB', 'LSB'];
 export const DIGITAL_MODES = ['DMR', 'P25', 'NXDN', 'M17', 'YSF', 'D-STAR', 'TETRA'];
@@ -485,6 +486,16 @@ export class Codeplug {
                 this.rxGroups.push({number: i + 1, name: readName(img, at, 16), contacts});
             }
         }
+        // places 33 .. 64 (#525), after a full record
+        const moreBlock = this.findCustomBlock(TG.TYPE);
+        const moreBytes = moreBlock ? img.subarray(moreBlock.data, moreBlock.data + moreBlock.length) : null;
+        for (const g of this.rxGroups) {
+            if (g.contacts.length === L.RX_GROUP_CONTACTS) {
+                g.contacts.push(...TG.readMore(moreBytes, g.number));
+            }
+        }
+        this.hadTgMoreBlock = !!moreBlock;
+        this.tgMoreRead = TG.signature(this.rxGroups);
     }
 
     readChannel(number, at = L.channelAddress(number)) {
@@ -668,6 +679,11 @@ export class Codeplug {
     // A custom data block (custom_data.c find_block): {at: its header, data, length}; type EMPTY: the first free
     // place; null: none, or no "OpenGD77" header
     // The user's tones changed (and something to store: tones, or a block to empty)
+    tgMorePending() {
+        const now = TG.signature(this.rxGroups);
+        return (now !== this.tgMoreRead) && (this.hadTgMoreBlock || now !== '[]');
+    }
+
     userTonesPending() {
         return (JSON.stringify(this.userTones) !== this.userTonesRead) &&
             (this.hadUserTonesBlock || !UT.isEmpty(this.userTones));
@@ -827,6 +843,9 @@ export class Codeplug {
         if (JSON.stringify(this.dstarContacts) !== this.dstarContactsRead) {
             out.push({type: DL.CONTACTS_TYPE, length: DL.CONTACTS_LENGTH});
         }
+        if (this.tgMorePending()) {
+            out.push({type: TG.TYPE, length: TG.LENGTH});
+        }
         if (this.userTonesPending()) {
             out.push({type: UT.BLOCK_TYPE, length: UT.BLOCK_LENGTH});
         }
@@ -882,6 +901,11 @@ export class Codeplug {
         if (JSON.stringify(this.dstarContacts) !== this.dstarContactsRead) {
             this.storeCustomBlock(DL.CONTACTS_TYPE, DL.writeContacts(this.dstarContacts), 'D-STAR contacts');
             this.dstarContactsRead = JSON.stringify(this.dstarContacts);
+        }
+        if (this.tgMorePending()) { // no block made while no list is longer than 32, unless one was there
+            this.storeCustomBlock(TG.TYPE, TG.writeMore(this.rxGroups), 'TG lists over 32');
+            this.tgMoreRead = TG.signature(this.rxGroups);
+            this.hadTgMoreBlock = true;
         }
         if (this.userTonesPending()) { // no block made for no tones unless one was there
             this.storeCustomBlock(UT.BLOCK_TYPE, UT.write(this.userTones), 'user tones');
@@ -986,7 +1010,7 @@ export class Codeplug {
                 img[L.RX_GROUP_LENGTHS + i - 1] = 0;
                 continue;
             }
-            const list = g.contacts.slice(0, L.RX_GROUP_CONTACTS);
+            const list = g.contacts.slice(0, L.RX_GROUP_CONTACTS); // the rest in the TG.TYPE block
             img[L.RX_GROUP_LENGTHS + i - 1] = list.length + 1;
             writeName(img, at, 16, g.name);
             fill(img, at + 16, 2 * L.RX_GROUP_CONTACTS, 0);
