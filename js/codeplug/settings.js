@@ -16,6 +16,7 @@ export const EXTRA_OPTIONS_SIZE = 16;
 const EXTRA_MAGIC = 0x3154504F;
 
 const ONOFF = [[0, 'Off', '关', 'Desactivado'], [1, 'On', '开', 'Activado']];
+const TONE_STEPS = [[11, '-6 dB', '-6 dB', '-6 dB'], [10, '-4 dB', '-4 dB', '-4 dB'], [9, '-2 dB', '-2 dB', '-2 dB'], [0, '0 dB', '0 dB', '0 dB'], [1, '+2 dB', '+2 dB', '+2 dB'], [2, '+4 dB', '+4 dB', '+4 dB'], [3, '+6 dB', '+6 dB', '+6 dB']];
 const TONES = [[0, 'Off', '关', 'Desactivado'], [1, 'Beep', '单音', 'Pitido'], [2, 'Double', '双音', 'Doble'], [3, 'Rising', '上升', 'Ascendente'], [4, 'Falling', '下降', 'Descendente'],
     [5, 'Morse K', '摩尔斯K', 'Morse K']];
 
@@ -108,6 +109,10 @@ export const GROUPS = [
         // Rx AGC on every digital mode (OpenDMR #448): named levels; the firmware loads an older 6 - 8 as 5
         {id: 'dmrRxAgc', en: 'Rx AGC', zh: '接收AGC', es: 'AGC Rx', o: 82, s: 1,
             c: [[0, 'Off', '关', 'Desactivado'], [1, 'Very soft', '很轻', 'Muy suave'], [2, 'Soft', '轻', 'Suave'], [3, 'Medium', '中', 'Medio'], [4, 'Loud', '响', 'Fuerte'], [5, 'Max', '最大', 'Máximo']]},
+        // Bass and treble of the received voice (OpenDMR #580, settings_t.tone_controls, the padding byte 107): a signed
+        // nibble each, steps of 2 dB; FM goes through the radio's CPU while one is set
+        {id: 'bass', en: 'Bass', zh: '低音', es: 'Graves', o: 107, s: 1, b: [0, 15], c: TONE_STEPS},
+        {id: 'treble', en: 'Treble', zh: '高音', es: 'Agudos', o: 107, s: 1, b: [4, 15], c: TONE_STEPS},
     ]},
     {key: 'aprs', en: 'APRS', zh: 'APRS', es: 'APRS', items: [
         {id: 'aprsMode', en: 'Mode', zh: '模式', es: 'Modo', o: 40, s: 4, b: [29, 7],
