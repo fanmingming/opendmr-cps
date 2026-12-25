@@ -16,7 +16,7 @@ export const EXTRA_OPTIONS_SIZE = 16;
 const EXTRA_MAGIC = 0x3154504F;
 
 const ONOFF = [[0, 'Off', '关', 'Desactivado'], [1, 'On', '开', 'Activado']];
-const TONE_STEPS = [[13, '-6 dB', '-6 dB', '-6 dB'], [14, '-4 dB', '-4 dB', '-4 dB'], [15, '-2 dB', '-2 dB', '-2 dB'], [0, '0 dB', '0 dB', '0 dB'], [1, '+2 dB', '+2 dB', '+2 dB'], [2, '+4 dB', '+4 dB', '+4 dB'], [3, '+6 dB', '+6 dB', '+6 dB']];
+const TONE_STEPS = [[11, '-6 dB', '-6 dB', '-6 dB'], [10, '-4 dB', '-4 dB', '-4 dB'], [9, '-2 dB', '-2 dB', '-2 dB'], [0, '0 dB', '0 dB', '0 dB'], [1, '+2 dB', '+2 dB', '+2 dB'], [2, '+4 dB', '+4 dB', '+4 dB'], [3, '+6 dB', '+6 dB', '+6 dB']];
 const TONES = [[0, 'Off', '关', 'Desactivado'], [1, 'Beep', '单音', 'Pitido'], [2, 'Double', '双音', 'Doble'], [3, 'Rising', '上升', 'Ascendente'], [4, 'Falling', '下降', 'Descendente'],
     [5, 'Morse K', '摩尔斯K', 'Morse K']];
 
