@@ -104,7 +104,7 @@ export const LANG = {
         checkGroupContact: 'TG 列表 {name}：联系人 {number} 不存在',
         writeAnyway: '仍然写入',
         zoneFull: '区域最多 80 个信道',
-        listFull: 'TG 列表最多 32 个联系人',
+        listFull: 'TG 列表最多 64 个联系人',
         filter: '筛选',
         count: '数量',
         vfo: 'VFO',
