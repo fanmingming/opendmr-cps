@@ -1069,6 +1069,7 @@ const EXTRA_OPTIONS_SIZE = 16;
 const EXTRA_MAGIC = 0x3154504F;
 
 const ONOFF = [[0, 'Off', '关', 'Desactivado'], [1, 'On', '开', 'Activado']];
+const TONE_STEPS = [[11, '-6 dB', '-6 dB', '-6 dB'], [10, '-4 dB', '-4 dB', '-4 dB'], [9, '-2 dB', '-2 dB', '-2 dB'], [0, '0 dB', '0 dB', '0 dB'], [1, '+2 dB', '+2 dB', '+2 dB'], [2, '+4 dB', '+4 dB', '+4 dB'], [3, '+6 dB', '+6 dB', '+6 dB']];
 const TONES = [[0, 'Off', '关', 'Desactivado'], [1, 'Beep', '单音', 'Pitido'], [2, 'Double', '双音', 'Doble'], [3, 'Rising', '上升', 'Ascendente'], [4, 'Falling', '下降', 'Descendente'],
     [5, 'Morse K', '摩尔斯K', 'Morse K']];
 
@@ -1089,10 +1090,10 @@ const GROUPS = [
             f: (v) => `${v > 5 ? '+' : v < 5 ? '-' : ''}${(Math.abs(v - 5) / 10).toFixed(1)}V`},
         {id: 'eco', en: 'Eco level', zh: '省电级别', es: 'Nivel de ahorro', o: 101, s: 1, n: [0, 5], f: (v) => String(v)},
         {id: 'safePowerOn', en: 'Safe power-on', zh: '安全开机', es: 'Encendido seguro', o: 36, s: 4, b: [14, 1], c: ONOFF},
-        {id: 'apo', en: 'Auto power-off', zh: '自动关机', es: 'Auto apagado', o: 102, s: 1,
+        {id: 'apo', en: 'Auto sleep', zh: '自动睡眠', es: 'Auto sleep', o: 102, s: 1, // the firmware sleeps (screen, receiver off; a key wakes it)
             c: [[0, 'No', '否', 'No'], [1, '30 min', '30 分钟', '30 min'], [2, '60 min', '60 分钟', '60 min'], [3, '90 min', '90 分钟', '90 min'],
                 [4, '120 min', '120 分钟', '120 min'], [6, '180 min', '180 分钟', '180 min']]},
-        {id: 'apoRf', en: 'APO with RF', zh: '关机含射频', es: 'Apagado con RF', o: 36, s: 4, b: [13, 1], c: [[0, 'No', '否', 'No'], [1, 'Yes', '是', 'Sí']],
+        {id: 'apoRf', en: 'Sleep: RF is activity', zh: '睡眠：信号算操作', es: 'Sleep: RF is activity', o: 36, s: 4, b: [13, 1], c: [[0, 'No', '否', 'No'], [1, 'Yes', '是', 'Sí']],
             when: (g) => g('apo') !== 0},
         {id: 'satellite', en: 'Satellite', zh: '卫星', es: 'Satélite', o: 36, s: 4, b: [9, 1], c: [[0, 'Manual', '手动', 'Manual'], [1, 'Auto', '自动', 'Automático']]},
         {id: 'gps', en: 'GPS', zh: 'GPS', es: 'GPS', o: 106, s: 1, c: [[0, 'Not detected', '未检测到', 'No detectado'], [1, 'Off', '关', 'Desactivado'], [2, 'On', '开', 'Activado'], [3, 'NMEA', 'NMEA', 'NMEA']]},
@@ -1161,6 +1162,10 @@ const GROUPS = [
         // Rx AGC on every digital mode (OpenDMR #448): named levels; the firmware loads an older 6 - 8 as 5
         {id: 'dmrRxAgc', en: 'Rx AGC', zh: '接收AGC', es: 'AGC Rx', o: 82, s: 1,
             c: [[0, 'Off', '关', 'Desactivado'], [1, 'Very soft', '很轻', 'Muy suave'], [2, 'Soft', '轻', 'Suave'], [3, 'Medium', '中', 'Medio'], [4, 'Loud', '响', 'Fuerte'], [5, 'Max', '最大', 'Máximo']]},
+        // Bass and treble of the received voice (OpenDMR #580, settings_t.tone_controls, the padding byte 107): a signed
+        // nibble each, steps of 2 dB; FM goes through the radio's CPU while one is set
+        {id: 'bass', en: 'Bass', zh: '低音', es: 'Graves', o: 107, s: 1, b: [0, 15], c: TONE_STEPS},
+        {id: 'treble', en: 'Treble', zh: '高音', es: 'Agudos', o: 107, s: 1, b: [4, 15], c: TONE_STEPS},
     ]},
     {key: 'aprs', en: 'APRS', zh: 'APRS', es: 'APRS', items: [
         {id: 'aprsMode', en: 'Mode', zh: '模式', es: 'Modo', o: 40, s: 4, b: [29, 7],
@@ -2266,6 +2271,269 @@ function convertImageElementToBlock(img, {fit = 'cover', dither = false, bg = '#
 return {BOOT_IMAGE_BLOCK_TYPE, BOOT_WIDTH, BOOT_HEIGHT, BOOT_PALETTE_COLORS, BOOT_PALETTE_BYTES, BOOT_PIXEL_BYTES, BOOT_IMAGE_BLOCK_LENGTH, rgbToNativeBgr565, nativeBgr565ToRgb, isValidBootImageBlock, renderBlockToCanvas, buildDefaultBlock, quantizeImageDataToBlock, convertImageElementToBlock};
 })();
 
+// ---- js/codeplug/user_tones.js ----
+const __codeplug_user_tones = (() => {
+// The user's tones (OpenDMR #364, src/services/sound.h SOUND_USER_TONE_x, custom data block "DT" 13, 260 bytes):
+// version 1, 3 reserved, then 4 slots (boot, talk permit, low battery, reserved) of 16 notes, each (Hz, ms) little
+// endian 16 bits; a 0 ms note ends a slot, an empty slot is the radio's built-in tone (talk permit: none).
+
+const BLOCK_TYPE = 0x4454000D;
+const BLOCK_LENGTH = 260;
+const SLOTS = ['boot', 'talkPermit', 'lowBattery'];
+const NOTES_MAX = 16;
+const HZ_MAX = 3500; // the radio's beeps run at 8 kHz
+const MS_MAX = 5000;
+const VERSION = 1;
+
+// Ready-made tones to start from
+const PRESETS = {
+    boot: [[523, 120], [659, 120], [784, 120], [1047, 240]],
+    talkPermit: [[1800, 70], [0, 30], [1800, 70]],
+    lowBattery: [[880, 150], [0, 80], [660, 150], [0, 80], [440, 300]],
+};
+
+function empty() {
+    return {boot: [], talkPermit: [], lowBattery: []};
+}
+
+// The block -> {boot, talkPermit, lowBattery}: lists of [hz, ms]; none or another version: all empty
+function read(b) {
+    const tones = empty();
+    if (!b || b.length !== BLOCK_LENGTH || b[0] !== VERSION) {
+        return tones;
+    }
+    SLOTS.forEach((slot, s) => {
+        for (let i = 0; i < NOTES_MAX; i++) {
+            const at = 4 + (((s * NOTES_MAX) + i) * 4);
+            const hz = b[at] | (b[at + 1] << 8);
+            const ms = b[at + 2] | (b[at + 3] << 8);
+            if (ms === 0) {
+                break;
+            }
+            tones[slot].push([hz, ms]);
+        }
+    });
+    return tones;
+}
+
+function write(tones) {
+    const b = new Uint8Array(BLOCK_LENGTH);
+    b[0] = VERSION;
+    SLOTS.forEach((slot, s) => {
+        (tones[slot] || []).slice(0, NOTES_MAX).forEach(([hz, ms], i) => {
+            const at = 4 + (((s * NOTES_MAX) + i) * 4);
+            b[at] = hz & 0xFF;
+            b[at + 1] = hz >> 8;
+            b[at + 2] = ms & 0xFF;
+            b[at + 3] = ms >> 8;
+        });
+    });
+    return b;
+}
+
+function isEmpty(tones) {
+    return SLOTS.every((slot) => !(tones[slot] || []).length);
+}
+
+// "1800/70, 0/30, 1800/70" <-> [[1800, 70], [0, 30], [1800, 70]]; 0 Hz is a pause
+function format(notes) {
+    return notes.map(([hz, ms]) => `${hz}/${ms}`).join(', ');
+}
+
+// The notes of a text, or null when it isn't one (empty text: [])
+function parse(text) {
+    const parts = text.split(/[,;\s]+/).filter((p) => p !== '');
+    if (parts.length > NOTES_MAX) {
+        return null;
+    }
+    const notes = [];
+    for (const p of parts) {
+        const m = /^(\d+)\/(\d+)$/.exec(p);
+        if (!m) {
+            return null;
+        }
+        const hz = Number(m[1]);
+        const ms = Number(m[2]);
+        if (hz > HZ_MAX || (hz !== 0 && hz < 100) || ms < 10 || ms > MS_MAX) {
+            return null;
+        }
+        notes.push([hz, ms]);
+    }
+    return notes;
+}
+
+// Heard in the browser as the radio plays it (square-ish beep: a sine is close enough)
+let audio = null;
+function play(notes) {
+    if (!notes.length) {
+        return;
+    }
+    audio = audio || new AudioContext();
+    let at = audio.currentTime + 0.05;
+    for (const [hz, ms] of notes) {
+        if (hz > 0) {
+            const osc = audio.createOscillator();
+            const gain = audio.createGain();
+            osc.frequency.value = hz;
+            gain.gain.setValueAtTime(0.2, at);
+            gain.gain.setValueAtTime(0, at + (ms / 1000));
+            osc.connect(gain).connect(audio.destination);
+            osc.start(at);
+            osc.stop(at + (ms / 1000));
+        }
+        at += ms / 1000;
+    }
+}
+
+return {BLOCK_TYPE, BLOCK_LENGTH, SLOTS, NOTES_MAX, HZ_MAX, MS_MAX, PRESETS, empty, read, write, isEmpty, format, parse, play};
+})();
+
+// ---- js/codeplug/dstar_lists.js ----
+const __codeplug_dstar_lists = (() => {
+// D-STAR's lists (OpenDMR src/services/dstar_lists.h, custom data blocks "DT" 14 and 15): each version 1, 3 reserved,
+// then fixed entries, text ASCII space padded.
+// - Repeaters (OpenDMR #592): 32 of (callsign 8, module 1, 3 reserved). A channel chooses one by its number (1 ..) in
+//   bits 1 - 6 of byte 44 (codeplug.h codeplug_dstar_repeater()); 0 there is the D-STAR settings' repeater. An entry
+//   keeps its place, so the channels choosing it don't change when another is removed.
+// - Contacts (OpenDMR #524): 64 of (name 16, YOUR 8), packed from the first; picked as YOUR on the radio (#).
+
+const REPEATERS_TYPE = 0x4454000E;
+const REPEATERS_MAX = 32;
+const REPEATERS_LENGTH = 4 + (REPEATERS_MAX * 12);
+const CONTACTS_TYPE = 0x4454000F;
+const CONTACTS_MAX = 64;
+const CONTACTS_LENGTH = 4 + (CONTACTS_MAX * 24);
+const VERSION = 1;
+
+function text(b, from, n) {
+    let s = '';
+    for (let i = 0; i < n; i++) {
+        const c = b[from + i];
+        s += (c >= 0x20 && c < 0x7F) ? String.fromCharCode(c) : ' ';
+    }
+    return s.replace(/ +$/, '');
+}
+
+function put(b, from, n, s) {
+    for (let i = 0; i < n; i++) {
+        const c = i < s.length ? s.charCodeAt(i) : 0x20;
+        b[from + i] = (c >= 0x20 && c < 0x7F) ? c : 0x20;
+    }
+}
+
+// [{call, module}] x REPEATERS_MAX ('' for an empty place); no block or another version: all empty
+function readRepeaters(b) {
+    const list = Array.from({length: REPEATERS_MAX}, () => ({call: '', module: ''}));
+    if (!b || b.length !== REPEATERS_LENGTH || b[0] !== VERSION) {
+        return list;
+    }
+    for (let i = 0; i < REPEATERS_MAX; i++) {
+        const at = 4 + (i * 12);
+        const m = String.fromCharCode(b[at + 8]);
+        list[i] = {call: text(b, at, 8).trim(), module: /[A-Z]/.test(m) ? m : ''};
+    }
+    return list;
+}
+
+function writeRepeaters(list) {
+    const b = new Uint8Array(REPEATERS_LENGTH);
+    b[0] = VERSION;
+    for (let i = 0; i < REPEATERS_MAX; i++) {
+        const r = list[i] || {call: '', module: ''};
+        const at = 4 + (i * 12);
+        put(b, at, 8, (r.call || '').toUpperCase());
+        b[at + 8] = /^[A-Z]$/.test(r.module || '') ? r.module.charCodeAt(0) : 0x20;
+    }
+    return b;
+}
+
+// A repeater usable by a channel: a callsign and a module (the radio's dstar_repeater_get())
+function repeaterUsable(r) {
+    return !!(r && r.call && r.module);
+}
+
+// [{name, your}] (only the filled ones, in order); no block or another version: none
+function readContacts(b) {
+    const list = [];
+    if (!b || b.length !== CONTACTS_LENGTH || b[0] !== VERSION) {
+        return list;
+    }
+    for (let i = 0; i < CONTACTS_MAX; i++) {
+        const at = 4 + (i * 24);
+        const your = text(b, at + 16, 8);
+        if (!your.trim()) {
+            break; // the radio stops at the first empty one too
+        }
+        list.push({name: text(b, at, 16), your});
+    }
+    return list;
+}
+
+// Packed from the first: one without a YOUR is left out (it would end the list on the radio)
+function writeContacts(list) {
+    const b = new Uint8Array(CONTACTS_LENGTH);
+    b[0] = VERSION;
+    list.filter((c) => (c.your || '').trim()).slice(0, CONTACTS_MAX).forEach((c, i) => {
+        const at = 4 + (i * 24);
+        put(b, at, 16, c.name || '');
+        put(b, at + 16, 8, (c.your || '').toUpperCase());
+    });
+    return b;
+}
+
+return {REPEATERS_TYPE, REPEATERS_MAX, REPEATERS_LENGTH, CONTACTS_TYPE, CONTACTS_MAX, CONTACTS_LENGTH, readRepeaters, writeRepeaters, repeaterUsable, readContacts, writeContacts};
+})();
+
+// ---- js/codeplug/tg_more.js ----
+const __codeplug_tg_more = (() => {
+// TG list places 33 .. 64 (OpenDMR #525, src/services/codeplug.c, custom data block "DT" 16): version 1, 3 reserved,
+// then 32 contact numbers (u16 little endian) for each of the 76 lists, 0 after the last one. The radio reads them
+// only after a list's record is full (32), so a list of 32 or fewer leaves its places 0.
+const {u16, setU16} = __codeplug_bytes;
+const L = __codeplug_layout;
+const TYPE = 0x44540010;
+const MORE = 32;
+const MAX = L.RX_GROUP_CONTACTS + MORE; // contacts a list holds
+const LENGTH = 4 + (L.RX_GROUPS_MAX * MORE * 2);
+const VERSION = 1;
+
+// The extra contact numbers of list number (1 ..) from the block's bytes; [] when none or another version
+function readMore(b, number) {
+    const out = [];
+    if (!b || b.length !== LENGTH || b[0] !== VERSION) {
+        return out;
+    }
+    const at = 4 + ((number - 1) * MORE * 2);
+    for (let j = 0; j < MORE; j++) {
+        const c = u16(b, at + (2 * j));
+        if (c === 0 || c === 0xFFFF) {
+            break;
+        }
+        out.push(c);
+    }
+    return out;
+}
+
+// The block for the lists [{number, contacts}]: contacts 33 .. 64 of each
+function writeMore(groups) {
+    const b = new Uint8Array(LENGTH);
+    b[0] = VERSION;
+    for (const g of groups) {
+        const at = 4 + ((g.number - 1) * MORE * 2);
+        g.contacts.slice(L.RX_GROUP_CONTACTS, MAX).forEach((c, j) => setU16(b, at + (2 * j), c));
+    }
+    return b;
+}
+
+// What the block holds, to tell a change ('' with no list over 32)
+function signature(groups) {
+    return JSON.stringify(groups.filter((g) => g.contacts.length > L.RX_GROUP_CONTACTS)
+        .map((g) => [g.number, g.contacts.slice(L.RX_GROUP_CONTACTS, MAX)]));
+}
+
+return {TYPE, MORE, MAX, LENGTH, readMore, writeMore, signature};
+})();
+
 // ---- js/codeplug/codeplug.js ----
 const __codeplug_codeplug = (() => {
 // The codeplug: the image of the radio's data flash window (layout.js) and the records parsed from it. Records keep
@@ -2280,6 +2548,9 @@ const {RadioSettings} = __codeplug_settings;
 const SAT = __codeplug_satellites;
 const TH = __codeplug_themes;
 const BOOT = __codeplug_boot_image;
+const UT = __codeplug_user_tones;
+const DL = __codeplug_dstar_lists;
+const TG = __codeplug_tg_more;
 const MODES = ['FM', 'DMR', 'P25', 'NXDN', 'M17', 'YSF', 'D-STAR', 'TETRA', 'AM', 'USB', 'LSB'];
 const DIGITAL_MODES = ['DMR', 'P25', 'NXDN', 'M17', 'YSF', 'D-STAR', 'TETRA'];
 const OPENDMR_MODE_TAG = 0xA0;       // codeplug.c: byte 37, 0xA1 AM, 0xA2 USB, 0xA3 LSB; 0xA4 P25, 0xA5 NXDN, 0xA6 M17, 0xA7 YSF, 0xA8 D-STAR, 0xA9 TETRA (byte 24 digital)
@@ -2641,6 +2912,19 @@ class Codeplug {
         this.dstar = readDstarSettings((dstarBlock && dstarBlock.length === DSTAR_BLOCK_LENGTH) ?
             img.subarray(dstarBlock.data, dstarBlock.data + DSTAR_BLOCK_LENGTH) : null);
         this.dstarRead = JSON.stringify(this.dstar);
+        const repeatersBlock = this.findCustomBlock(DL.REPEATERS_TYPE);
+        this.dstarRepeaters = DL.readRepeaters(repeatersBlock ?
+            img.subarray(repeatersBlock.data, repeatersBlock.data + repeatersBlock.length) : null);
+        this.dstarRepeatersRead = JSON.stringify(this.dstarRepeaters);
+        const contactsBlock = this.findCustomBlock(DL.CONTACTS_TYPE);
+        this.dstarContacts = DL.readContacts(contactsBlock ?
+            img.subarray(contactsBlock.data, contactsBlock.data + contactsBlock.length) : null);
+        this.dstarContactsRead = JSON.stringify(this.dstarContacts);
+        const tonesBlock = this.findCustomBlock(UT.BLOCK_TYPE);
+        this.userTones = UT.read((tonesBlock && tonesBlock.length === UT.BLOCK_LENGTH) ?
+            img.subarray(tonesBlock.data, tonesBlock.data + UT.BLOCK_LENGTH) : null);
+        this.userTonesRead = JSON.stringify(this.userTones);
+        this.hadUserTonesBlock = !!tonesBlock;
         const langBlock = this.findCustomBlock(LANGUAGE_BLOCK_TYPE);
         const oldLangBlock = this.findCustomBlock(OLD_LANGUAGE_BLOCK_TYPE);
         if (langBlock && langBlock.length === LANGUAGE_BLOCK_LENGTH && img[langBlock.data] === 1) {
@@ -2739,6 +3023,16 @@ class Codeplug {
                 this.rxGroups.push({number: i + 1, name: readName(img, at, 16), contacts});
             }
         }
+        // places 33 .. 64 (#525), after a full record
+        const moreBlock = this.findCustomBlock(TG.TYPE);
+        const moreBytes = moreBlock ? img.subarray(moreBlock.data, moreBlock.data + moreBlock.length) : null;
+        for (const g of this.rxGroups) {
+            if (g.contacts.length === L.RX_GROUP_CONTACTS) {
+                g.contacts.push(...TG.readMore(moreBytes, g.number));
+            }
+        }
+        this.hadTgMoreBlock = !!moreBlock;
+        this.tgMoreRead = TG.signature(this.rxGroups);
     }
 
     readChannel(number, at = L.channelAddress(number)) {
@@ -2770,7 +3064,8 @@ class Codeplug {
             ran: (raw[44] <= NXDN_RAN_MAX) ? raw[44] : NXDN_RAN_DEFAULT,
             can: (raw[44] <= M17_CAN_MAX) ? raw[44] : 0,
             dgid: (raw[42] === YSF_DGID_TAG && raw[44] <= YSF_DGID_MAX) ? raw[44] : 0,
-            dstarRepeater: raw[42] === DSTAR_TAG && (raw[44] & 1) !== 0, // via the D-STAR settings' repeater
+            dstarRepeater: raw[42] === DSTAR_TAG && (raw[44] & 1) !== 0, // via a repeater or hotspot
+            dstarRepeaterNumber: raw[42] === DSTAR_TAG ? ((raw[44] >> 1) & 0x3F) : 0, // 0 the settings', else of the list
             nac: ((raw[42] & 0xF0) === 0xA0) ? (((raw[42] & 0x0F) << 8) | raw[44]) : P25_NAC_DEFAULT,
             timeslot: (raw[49] & FLAG2_TS2) ? 2 : 1,
             contact: u16(raw, 46),   // contact index, 0: none
@@ -2824,7 +3119,8 @@ class Codeplug {
             raw[44] = (ch.dgid >= 0 && ch.dgid <= YSF_DGID_MAX) ? ch.dgid : 0; // as codeplug_set_ysf_dgid()
             raw[42] = YSF_DGID_TAG;
         } else if (ch.mode === 'D-STAR') {
-            raw[44] = ch.dstarRepeater ? 1 : 0; // as codeplug_set_dstar_via_repeater()
+            const number = Math.min(Math.max(ch.dstarRepeaterNumber || 0, 0), DL.REPEATERS_MAX);
+            raw[44] = (number << 1) | (ch.dstarRepeater ? 1 : 0); // as codeplug_set_dstar_via_repeater()
             raw[42] = DSTAR_TAG;
         } else {
             raw[44] = ch.colourCode & 0x0F;
@@ -2880,7 +3176,7 @@ class Codeplug {
     static newChannel(number) {
         return {
             number, name: 'CH' + number, mode: 'FM', rx: 145500000, tx: 145500000, rxTone: '', txTone: '',
-            power: 0, tot: 0, colourCode: 1, nac: P25_NAC_DEFAULT, ran: NXDN_RAN_DEFAULT, can: 0, dgid: 0, dstarRepeater: false, timeslot: 1, contact: 0, rxGroup: 0, aprs: 0, wide: true,
+            power: 0, tot: 0, colourCode: 1, nac: P25_NAC_DEFAULT, ran: NXDN_RAN_DEFAULT, can: 0, dgid: 0, dstarRepeater: false, dstarRepeaterNumber: 0, timeslot: 1, contact: 0, rxGroup: 0, aprs: 0, wide: true,
             rxOnly: false, p25Trunk: false, nxdn96: false, ysfVw: false, zoneSkip: false, allSkip: false, vox: false, squelch: 0, beep: true, eco: true,
             forceDmo: false, dmrId: 0, step: 12500, taTx1: 0, taTx2: 0, latitude: null, longitude: null,
             useLocation: false, raw: null,
@@ -2919,6 +3215,17 @@ class Codeplug {
 
     // A custom data block (custom_data.c find_block): {at: its header, data, length}; type EMPTY: the first free
     // place; null: none, or no "OpenGD77" header
+    // The user's tones changed (and something to store: tones, or a block to empty)
+    tgMorePending() {
+        const now = TG.signature(this.rxGroups);
+        return (now !== this.tgMoreRead) && (this.hadTgMoreBlock || now !== '[]');
+    }
+
+    userTonesPending() {
+        return (JSON.stringify(this.userTones) !== this.userTonesRead) &&
+            (this.hadUserTonesBlock || !UT.isEmpty(this.userTones));
+    }
+
     findCustomBlock(type, img = this.img, from = L.CUSTOM_DATA + 12) {
         if (new TextDecoder().decode(img.subarray(L.CUSTOM_DATA, L.CUSTOM_DATA + 8)) !== 'OpenGD77') {
             return null;
@@ -3067,6 +3374,18 @@ class Codeplug {
         if (JSON.stringify(this.dstar) !== this.dstarRead) {
             out.push({type: DSTAR_BLOCK_TYPE, length: DSTAR_BLOCK_LENGTH});
         }
+        if (JSON.stringify(this.dstarRepeaters) !== this.dstarRepeatersRead) {
+            out.push({type: DL.REPEATERS_TYPE, length: DL.REPEATERS_LENGTH});
+        }
+        if (JSON.stringify(this.dstarContacts) !== this.dstarContactsRead) {
+            out.push({type: DL.CONTACTS_TYPE, length: DL.CONTACTS_LENGTH});
+        }
+        if (this.tgMorePending()) {
+            out.push({type: TG.TYPE, length: TG.LENGTH});
+        }
+        if (this.userTonesPending()) {
+            out.push({type: UT.BLOCK_TYPE, length: UT.BLOCK_LENGTH});
+        }
         if (this.settings.languageDirty || this.settings.language !== this.languageRead) {
             out.push({type: LANGUAGE_BLOCK_TYPE, length: LANGUAGE_BLOCK_LENGTH});
         }
@@ -3111,6 +3430,24 @@ class Codeplug {
         if (JSON.stringify(this.dstar) !== this.dstarRead) { // no block made while nothing is changed
             this.storeCustomBlock(DSTAR_BLOCK_TYPE, writeDstarSettings(this.dstar), 'D-STAR settings');
             this.dstarRead = JSON.stringify(this.dstar);
+        }
+        if (JSON.stringify(this.dstarRepeaters) !== this.dstarRepeatersRead) { // no block made while nothing is changed
+            this.storeCustomBlock(DL.REPEATERS_TYPE, DL.writeRepeaters(this.dstarRepeaters), 'D-STAR repeaters');
+            this.dstarRepeatersRead = JSON.stringify(this.dstarRepeaters);
+        }
+        if (JSON.stringify(this.dstarContacts) !== this.dstarContactsRead) {
+            this.storeCustomBlock(DL.CONTACTS_TYPE, DL.writeContacts(this.dstarContacts), 'D-STAR contacts');
+            this.dstarContactsRead = JSON.stringify(this.dstarContacts);
+        }
+        if (this.tgMorePending()) { // no block made while no list is longer than 32, unless one was there
+            this.storeCustomBlock(TG.TYPE, TG.writeMore(this.rxGroups), 'TG lists over 32');
+            this.tgMoreRead = TG.signature(this.rxGroups);
+            this.hadTgMoreBlock = true;
+        }
+        if (this.userTonesPending()) { // no block made for no tones unless one was there
+            this.storeCustomBlock(UT.BLOCK_TYPE, UT.write(this.userTones), 'user tones');
+            this.userTonesRead = JSON.stringify(this.userTones);
+            this.hadUserTonesBlock = true;
         }
         if (this.settings.languageDirty || this.settings.language !== this.languageRead) {
             const block = new Uint8Array(LANGUAGE_BLOCK_LENGTH);
@@ -3210,7 +3547,7 @@ class Codeplug {
                 img[L.RX_GROUP_LENGTHS + i - 1] = 0;
                 continue;
             }
-            const list = g.contacts.slice(0, L.RX_GROUP_CONTACTS);
+            const list = g.contacts.slice(0, L.RX_GROUP_CONTACTS); // the rest in the TG.TYPE block
             img[L.RX_GROUP_LENGTHS + i - 1] = list.length + 1;
             writeName(img, at, 16, g.name);
             fill(img, at + 16, 2 * L.RX_GROUP_CONTACTS, 0);
@@ -3330,7 +3667,7 @@ const LANG = {
         checkGroupContact: 'TG list {name}: contact {number} does not exist',
         writeAnyway: 'Write anyway',
         zoneFull: 'A zone holds at most 80 channels',
-        listFull: 'A TG list holds at most 32 contacts',
+        listFull: 'A TG list holds at most 64 contacts',
         filter: 'Filter',
         count: 'Count',
         vfo: 'VFO',
@@ -3553,9 +3890,26 @@ const LANG = {
         dstarViaRepeater: 'Via repeater / hotspot',
         helpDstarViaRepeater: 'Off: simplex (RPT1 and RPT2 DIRECT). On: through the repeater or hotspot set on the General page under D-STAR (RPT1 its callsign and module, RPT2 its gateway).',
         dstarRepeater: 'Repeater / hotspot callsign',
+        dstarChannelRepeater: 'Repeater',
+        helpDstarChannelRepeater: 'Which repeater or hotspot "Via repeater / hotspot" goes through: the one of the D-STAR settings, or one of the D-STAR repeaters list (General page).',
+        dstarSettingsRepeater: 'D-STAR settings',
+        dstarRepeaters: 'D-STAR repeaters',
+        helpDstarRepeaters: 'Repeaters a D-STAR channel can choose (Channels: Repeater), each a callsign and a module. A row keeps its number: emptied, the channels choosing it use the D-STAR settings\' repeater.',
+        dstarContacts: 'D-STAR contacts',
+        helpDstarContacts: 'Picked as YOUR on the radio with # on a D-STAR channel: e.g. REF001CL links module C of REF001, a callsign calls that station. Unlink, Info and Echo test are always in the radio\'s list.',
         helpDstarRepeater: 'The callsign of the repeater or hotspot (without the module), used by channels marked "via repeater": RPT1 = callsign + module, RPT2 = callsign + G.',
         dstarModule: 'Module',
         dstarMessage: 'Message (20 characters)',
+        tonesTitle: 'Tones',
+        tonesIntro: 'Your own beeps: notes as Hz/ms separated by commas (0 Hz is a pause), up to 16 notes, 100-3500 Hz, 10-5000 ms. Empty: the built-in tone of the radio. The talk permit tone plays when PTT is pressed in a digital mode (DMR, P25, NXDN, YSF, D-STAR, M17), before the radio transmits; empty: none (DMR keeps its start beep option). The boot tone plays with the boot screen option on.',
+        toneBoot: 'Boot tone',
+        toneTalkPermit: 'Talk permit tone',
+        toneLowBattery: 'Low battery tone',
+        toneBuiltIn: 'built-in',
+        toneBad: 'Notes as Hz/ms, e.g. 1800/70, 0/30, 1800/70 (up to 16; 100-3500 Hz or 0, 10-5000 ms)',
+        tonePlay: 'Play',
+        tonePreset: 'Preset',
+        toneClear: 'Clear',
         helpDstarYour: 'Who your calls go to: empty sends CQCQCQ; "       E" (7 spaces and E) is the echo test of the gateway, reflector commands as the gateway takes them.',
         ran: 'RAN',
         ranAny: 'any',
@@ -3804,7 +4158,7 @@ const LANG = {
         flUpdateDone: 'Firmware updated',
         flAdvanced: 'Advanced',
         flInstallAll: 'Rewrite the whole firmware area',
-        flUseOther: 'Use another firmware file…',
+        flUseOther: 'Use other firmware files… (opendmr.bin + opendmr_data.bin)',
         flFirmware: 'Firmware',
         flNotFromRelease: 'not the folder\'s',
         flNoFirmware: 'No firmware yet: choose the OpenDMR folder',
@@ -3955,7 +4309,7 @@ const LANG = {
         checkGroupContact: 'Lista TG {name}: el contacto {number} no existe',
         writeAnyway: 'Escribir de todos modos',
         zoneFull: 'Una zona admite como máximo 80 canales',
-        listFull: 'Una lista TG admite como máximo 32 contactos',
+        listFull: 'Una lista TG admite como máximo 64 contactos',
         filter: 'Filtro',
         count: 'Cantidad',
         vfo: 'VFO',
@@ -4535,7 +4889,7 @@ const LANG = {
         checkGroupContact: 'Список TG {name}: контакта {number} нет',
         writeAnyway: 'Всё равно записать',
         zoneFull: 'В зоне может быть не более 80 каналов',
-        listFull: 'В списке TG может быть не более 32 контактов',
+        listFull: 'В списке TG может быть не более 64 контактов',
         filter: 'Фильтр',
         count: 'Количество',
         vfo: 'VFO',
@@ -5108,7 +5462,7 @@ const LANG = {
         checkGroupContact: 'TG 列表 {name}：联系人 {number} 不存在',
         writeAnyway: '仍然写入',
         zoneFull: '区域最多 80 个信道',
-        listFull: 'TG 列表最多 32 个联系人',
+        listFull: 'TG 列表最多 64 个联系人',
         filter: '筛选',
         count: '数量',
         vfo: 'VFO',
@@ -5331,9 +5685,26 @@ const LANG = {
         dstarViaRepeater: '经中继 / 热点',
         helpDstarViaRepeater: '关：直通（RPT1、RPT2 为 DIRECT）。开：经“常规”页 D-STAR 里设置的中继或热点（RPT1 为它的呼号加模块，RPT2 为它的网关）。',
         dstarRepeater: '中继 / 热点呼号',
+        dstarChannelRepeater: '中继',
+        helpDstarChannelRepeater: '“经中继 / 热点”走哪个中继：D-STAR 设置里的那个，或“常规”页 D-STAR 中继表里的一个。',
+        dstarSettingsRepeater: 'D-STAR 设置',
+        dstarRepeaters: 'D-STAR 中继',
+        helpDstarRepeaters: 'D-STAR 信道可以选的中继（信道页的“中继”），每个一个呼号和模块。一行的序号不变：清空后，选了它的信道改走 D-STAR 设置里的中继。',
+        dstarContacts: 'D-STAR 联系人',
+        helpDstarContacts: '在电台的 D-STAR 信道上按 # 选作 YOUR：比如 REF001CL 连接 REF001 的 C 模块，填呼号就是呼叫那个台。断开、查询、回声测试在电台的列表里总是有。',
         helpDstarRepeater: '中继或热点的呼号（不含模块字母），用于标了“经中继”的信道：RPT1 = 呼号 + 模块，RPT2 = 呼号 + G。',
         dstarModule: '模块',
         dstarMessage: '短消息（20 字符）',
+        tonesTitle: '提示音',
+        tonesIntro: '自定义提示音：每个音符写成 频率Hz/时长ms，用逗号分开（0 Hz 是停顿），最多 16 个音符，100-3500 Hz，10-5000 ms。留空：用电台内置的提示音。讲话许可音在数字模式（DMR、P25、NXDN、YSF、D-STAR、M17）按下 PTT、开始发射前响；留空就不响（DMR 仍按它的发射开始提示音选项）。开机音要打开开机画面选项才响。',
+        toneBoot: '开机音',
+        toneTalkPermit: '讲话许可音',
+        toneLowBattery: '低电量提示音',
+        toneBuiltIn: '内置',
+        toneBad: '音符写成 频率/时长，例如 1800/70, 0/30, 1800/70（最多 16 个；100-3500 Hz 或 0，10-5000 ms）',
+        tonePlay: '试听',
+        tonePreset: '预设',
+        toneClear: '清空',
         helpDstarYour: '呼叫发给谁：留空发 CQCQCQ；“       E”（7 个空格加 E）是网关的回声测试，反射器命令按网关的格式填写。',
         ran: 'RAN',
         ranAny: '全部',
@@ -5582,7 +5953,7 @@ const LANG = {
         flUpdateDone: '固件更新完成',
         flAdvanced: '高级',
         flInstallAll: '全部重写固件区',
-        flUseOther: '用其他固件文件…',
+        flUseOther: '用其他固件文件…（opendmr.bin + opendmr_data.bin）',
         flFirmware: '固件',
         flNotFromRelease: '不是目录里的',
         flNoFirmware: '还没有固件：先选择 OpenDMR 目录',
@@ -6052,16 +6423,19 @@ const __radio_assets = (() => {
 // (as the Languages page does). Its firmware and the two programs the radio runs for it come from the same release,
 // so they always go together (the firmware area, the protocol): opendmr.bin, tools/debug/updater/updater.bin (the
 // update program) and tools/backup/dumper/dumper.bin (the flash reader of the chip bootloader). OpenDMR's
-// make_release.py builds both programs from their source at every release.
+// make_release.py builds both programs from their source at every release. opendmr_data.bin (OpenDMR 0.13.1 and later)
+// is the firmware's data in the data flash (the codecs, the accented letters), written with opendmr.bin: a release
+// before it has none.
 
 const FILES = {
     firmware: 'opendmr.bin',
+    data: 'opendmr_data.bin',
     updater: 'tools/debug/updater/updater.bin',
     dumper: 'tools/backup/dumper/dumper.bin',
     version: 'VERSION.txt',
 };
 
-let release = null; // {name, version, files: {firmware, updater, dumper}: Uint8Array}
+let release = null; // {name, version, files: {firmware, data (or null), updater, dumper}: Uint8Array}
 
 class ReleaseMissing extends Error {}
 
@@ -6088,7 +6462,7 @@ async function setRelease(fileList) {
     }
     const bytes = async (file) => (file.data ? new Uint8Array(file.data) : new Uint8Array(await file.arrayBuffer()));
     const files = {firmware: await bytes(found.firmware), updater: await bytes(found.updater),
-        dumper: await bytes(found.dumper)};
+        dumper: await bytes(found.dumper), data: found.data ? await bytes(found.data) : null};
     let version = '';
     if (found.version) {
         const text = new TextDecoder().decode(await bytes(found.version));
@@ -7538,12 +7912,13 @@ return {SPEED_MIN, SPEED_MAX, radioBaud, SPEED_SETTING_KEY, RadioLink};
 const __radio_updater = (() => {
 // Firmware update over the running firmware, as tools/debug/fw_update.py: 'D' 'U' "UPD!" makes the firmware stop and
 // hand its RAM to the update program (tools/debug/updater/updater.bin of the chosen OpenDMR release, assets.js), which
-// this drives to write the program flash's firmware area [0xC000, 0x100000). The bootloader below stays as it is: the upgrade mode
+// this drives to write the program flash's firmware area [0xC000, 0x100000), and opendmr_data.bin to the data flash at
+// 0x200000 (an address with DATA_FLAG). The bootloader below stays as it is: the upgrade mode
 // (PTT + SK1) still works whatever happens here. Where the cable loses or damages requests at the speed chosen (its short
 // handshake went through), the update goes on slower, down to 115200 (OpenDMR #267).
 //
 //   'H'                          -> "UPD1" (also once at the start)
-//   'C' addr(4)                  -> 'C' crc32(4) of the 4 KB sector at addr
+//   'C' addr(4)                  -> 'C' crc32(4) of the 4 KB sector at addr (DATA_FLAG | addr: the data flash's)
 //   'W' addr(4) data(4096) crc32(4) -> 'K', or 'E' error(1)
 //   'P' done(2) total(2)         -> 'P', the radio's progress bar
 //   'S' divisor(2)               -> 'S', then the UART at 84 MHz / 16 / divisor ('H' and 'Y' confirm, 0.4 s)
@@ -7567,6 +7942,10 @@ const UPDATER_AREA = 0x44400;       // tools/debug/updater/updater.ld
 const SECTOR = 4096;
 const FLASH_BASE = 0xC000;          // the firmware area of the program flash
 const FLASH_END = 0x100000;         // the end of the 1 MB program flash (OpenDMR 0.8.1 and later)
+const DATA_FLAG = 0x80000000;       // an address in the data flash (tools/debug/updater/updater.c)
+const DATA_BASE = 0x200000;         // the firmware data area of the data flash (OpenDMR src/services/fwdata.h)
+const DATA_END = 0x280000;
+const DATA_MAGIC = 'ODMRDAT1';      // the start of opendmr_data.bin
 const LOADER_MARKER = 'DM32-SERIAL-UPDATE-LOADER-1'; // src/services/serial_update.c, in the image
 
 const ERRORS = {
@@ -7600,6 +7979,27 @@ function prepareImage(bytes) {
     padded.set(image);
     return padded;
 }
+
+// An opendmr_data.bin prepared for writing: its magic checked, the last sector filled
+function prepareData(bytes) {
+    if (bytes.length < 64 || String.fromCharCode(...bytes.subarray(0, 8)) !== DATA_MAGIC) {
+        throw new Error('not an OpenDMR firmware data file (opendmr_data.bin): not written');
+    }
+    if (DATA_BASE + bytes.length > DATA_END) {
+        throw new Error(`too big for the firmware data area: ${bytes.length} bytes`);
+    }
+    const padded = new Uint8Array(Math.ceil(bytes.length / SECTOR) * SECTOR).fill(0xFF);
+    padded.set(bytes);
+    return padded;
+}
+
+// An opendmr_data.bin: the magic at its start
+function isDataFile(bytes) {
+    return bytes.length >= 8 && String.fromCharCode(...bytes.subarray(0, 8)) === DATA_MAGIC;
+}
+
+const addressText = (address) => (address & DATA_FLAG) ? `data 0x${(address & ~DATA_FLAG).toString(16)}`
+    : `0x${address.toString(16)}`;
 
 class Updater {
     constructor(port = null) {
@@ -7812,7 +8212,7 @@ class Updater {
             }
             await sleep(50);
         }
-        throw new LinkError(`no answer to C for 0x${address.toString(16)}`);
+        throw new LinkError(`no answer to C for ${addressText(address)}`);
     }
 
     async writeSector(address, data) {
@@ -7842,7 +8242,7 @@ class Updater {
                     error = 5;
                 }
                 if (error !== 1 && error !== 5) {
-                    throw new Error(`sector 0x${address.toString(16)}: ${ERRORS[error] ?? error}`);
+                    throw new Error(`sector ${addressText(address)}: ${ERRORS[error] ?? error}`);
                 }
                 continue;
             }
@@ -7851,7 +8251,7 @@ class Updater {
                 return;
             }
         }
-        throw new LinkError(`sector 0x${address.toString(16)}: ${error ? (ERRORS[error] ?? error) : 'no answer'}`);
+        throw new LinkError(`sector ${addressText(address)}: ${error ? (ERRORS[error] ?? error) : 'no answer'}`);
     }
 
     // The radio's progress bar; a lost reply does not matter
@@ -7905,13 +8305,19 @@ class Updater {
         throw new Error('the radio did not come back: power it off and on');
     }
 
-    // The image to the radio: the sectors that differ only. progress(done, total) is called per sector,
-    // onSlower(baud) when the cable failed at a speed and the update goes on slower
-    async writeImage(image, progress, force = false, onSlower = null) {
-        const sectors = [];
+    // The image (and the firmware data, prepareData(), or null) to the radio: the sectors that differ only. The data's
+    // first sector, its header, goes last: a run cut short leaves no data that looks whole. progress(done, total) is
+    // called per sector, onSlower(baud) when the cable failed at a speed and the update goes on slower
+    async writeImage(image, progress, force = false, onSlower = null, data = null) {
+        const program = [];
         for (let i = 0; i < image.length; i += SECTOR) {
-            sectors.push([FLASH_BASE + i, image.subarray(i, i + SECTOR)]);
+            program.push([FLASH_BASE + i, image.subarray(i, i + SECTOR)]);
         }
+        const dataSectors = [];
+        for (let i = 0; data && i < data.length; i += SECTOR) {
+            dataSectors.push([(DATA_FLAG | (DATA_BASE + i)) >>> 0, data.subarray(i, i + SECTOR)]);
+        }
+        const sectors = [...dataSectors.slice(1), ...program, ...dataSectors.slice(0, 1)];
         await this.start();
         await this.speedUp();
         this.screen = new Screen(this.s);
@@ -7949,7 +8355,7 @@ class Updater {
                 const crc = await this.sectorCrc(address);
                 if (crc !== crc32(data)) {
                     if ((await this.sectorCrc(address)) !== crc) {
-                        throw new LinkError(`the CRC replies for 0x${address.toString(16)} differ`);
+                        throw new LinkError(`the CRC replies for ${addressText(address)} differ`);
                     }
                     found.push([address, data]);
                 }
@@ -7964,7 +8370,7 @@ class Updater {
             bad = await different();
         }
         if (bad.length) {
-            throw new Error(`still different: ${bad.map(([a]) => '0x' + a.toString(16)).join(', ')} (the radio ` +
+            throw new Error(`still different: ${bad.map(([a]) => addressText(a)).join(', ')} (the radio ` +
                 'stays in the update: run again)');
         }
         // a moment on the screen before the radio goes: the last message is read
@@ -8011,7 +8417,7 @@ function concat(...parts) {
     return out;
 }
 
-return {LOADER_MARKER, prepareImage, Updater, findBytes, concat};
+return {LOADER_MARKER, prepareImage, prepareData, isDataFile, Updater, findBytes, concat};
 })();
 
 // ---- js/radio/bootloader.js ----
@@ -8456,13 +8862,14 @@ const __flasher = (() => {
 
 const {t} = __i18n;
 const {icon} = __icons;
-const {Updater, prepareImage} = __radio_updater;
+const {Updater, prepareImage, prepareData, isDataFile} = __radio_updater;
 const {Bootloader, CHIP_DATA, CHIP_PROGRAM} = __radio_bootloader;
 const {setRelease, currentRelease, ReleaseMissing} = __radio_assets;
 const {crc32} = __codeplug_oddb;
 const PROGRAM_SIZE = 1 << 20;          // the GD25Q80
 const DATA_SIZE = 16 << 20;            // the 25Q128
 const FIRMWARE_BASE = 0xC000;          // where opendmr.bin starts in the program flash
+const FWDATA_BASE = 0x200000;          // where opendmr_data.bin starts in the data flash
 const TASKS = ['update', 'install', 'backup'];
 const TASK_TEXT = {update: 'flTaskUpdate', install: 'flTaskInstall', backup: 'flTaskBackup'};
 
@@ -8488,7 +8895,8 @@ function createFlasher(deps) {
     const state = {
         busy: false,
         task: null,          // the task chosen; null: from the radio (OpenDMR answering: update, else install)
-        firmware: null,      // {name, size, image}: the release's opendmr.bin, or another file chosen
+        firmware: null,      // {name, size, image, data}: the release's opendmr.bin (and opendmr_data.bin prepared,
+                             // or null: a release before it), or other files chosen
         fromRelease: false,
         saved: {[CHIP_PROGRAM]: null, [CHIP_DATA]: null}, // backup file names made this session
         finished: {}, // update, install, write0 / write1 (a chip written back): what went through (green, and
@@ -8651,10 +9059,24 @@ function createFlasher(deps) {
 
     /* ---- firmware update ---- */
 
-    async function pickFirmware(file) {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const image = prepareImage(bytes); // throws when not an OpenDMR firmware with the loader
-        state.firmware = {name: file.name, size: bytes.length, image};
+    // opendmr.bin, and its opendmr_data.bin chosen with it (told apart by its magic)
+    async function pickFirmware(files) {
+        let firmware = null;
+        let data = null;
+        for (const file of Array.from(files)) {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            if (isDataFile(bytes)) {
+                data = {name: file.name, data: prepareData(bytes)};
+            } else {
+                // throws when not an OpenDMR firmware with the loader
+                firmware = {name: file.name, size: bytes.length, image: prepareImage(bytes)};
+            }
+        }
+        if (!firmware) {
+            throw new Error(t('flNoFirmware'));
+        }
+        state.firmware = {...firmware, name: data ? `${firmware.name} + ${data.name}` : firmware.name,
+            data: data?.data ?? null};
     }
 
     const doUpdate = busyGuard(async (portPromise, force) => {
@@ -8675,7 +9097,7 @@ function createFlasher(deps) {
                     lastStep = step;
                     logLine(`${t('flUpdating')} ${done}/${total} (${Math.round((100 * done) / total)} %)`);
                 }
-            }, force, (baud) => logLine(t('idRetrySlower').replace('{baud}', baud)));
+            }, force, (baud) => logLine(t('idRetrySlower').replace('{baud}', baud)), firmware.data);
             const seconds = Math.round((Date.now() - started) / 1000);
             say(`${t('flUpdateDone')} (${written} × 4 KB)`, 1, 1);
             logLine(`${t('flUpdateDone')}: ${written} × 4 KB · ${updater.s.baud} baud · ${seconds} s`, 'ok');
@@ -8743,10 +9165,14 @@ function createFlasher(deps) {
         logLine(`${t('flSameRadio')} (0x${at.toString(16)})`);
     }
 
-    // jobs: [{chip, image, name, data}], all in one bootloader session (one power cycle): the firmware ('image': the
-    // program flash from 0xC000), a 1 MB program flash backup, a 16 MB data flash backup
+    // jobs: [{chip, image, fwdata, name, data}], all in one bootloader session (one power cycle): the firmware ('image':
+    // the program flash from 0xC000), its data ('fwdata': the data flash from 0x200000), a 1 MB program flash backup, a
+    // 16 MB data flash backup
     function checkJob(job) {
         const n = job.data.length;
+        if (job.fwdata) {
+            return; // prepareData() checked it
+        }
         if (job.image) {
             if (n === PROGRAM_SIZE) {
                 throw new Error(t('flWrongFileImage'));
@@ -8769,13 +9195,13 @@ function createFlasher(deps) {
             logLine(t('flSwitchOffOn'));
             await boot.prepare(() => say(t('flSwitchOffOn')));
             for (const job of jobs) {
-                if (job.chip === CHIP_DATA) {
+                if (job.chip === CHIP_DATA && !job.fwdata) {
                     await checkSameRadio(boot, job.data);
                 }
             }
             let total = 0;
             for (const job of jobs) {
-                const offset = job.image ? FIRMWARE_BASE : 0;
+                const offset = job.image ? FIRMWARE_BASE : (job.fwdata ? FWDATA_BASE : 0);
                 logLine(`${job.name} · ${kb(job.data.length)} · 0x${offset.toString(16)}`);
                 let lastStep = -1;
                 const written = await boot.restore(job.chip, job.data, {
@@ -8813,11 +9239,13 @@ function createFlasher(deps) {
     async function pickRelease(files) {
         try {
             const release = await setRelease(files);
-            state.firmware = {name: 'opendmr.bin', size: release.files.firmware.length,
-                image: prepareImage(release.files.firmware)};
+            const data = release.files.data ? prepareData(release.files.data) : null;
+            state.firmware = {name: data ? 'opendmr.bin + opendmr_data.bin' : 'opendmr.bin',
+                size: release.files.firmware.length, image: prepareImage(release.files.firmware), data};
             state.fromRelease = true;
             state.finished = {};
-            logLine(`${t('flRelease')}: ${release.name} · opendmr.bin ${kb(state.firmware.size)}`, 'ok');
+            logLine(`${t('flRelease')}: ${release.name} · opendmr.bin ${kb(state.firmware.size)}` +
+                (data ? ` · opendmr_data.bin ${kb(release.files.data.length)}` : ''), 'ok');
         } catch (e) {
             const text = (e instanceof ReleaseMissing) ? `${t('flReleaseMissing')}: ${e.message}` : e.message;
             logLine(t('error') + ': ' + text, 'bad');
@@ -8829,13 +9257,13 @@ function createFlasher(deps) {
     /* ---- the page ---- */
 
     function view(main) {
-        const filePicker = (accept, onFile, directory = false) => {
+        const filePicker = (accept, onFile, directory = false, multiple = false) => {
             const input = el('input', directory ? {type: 'file', webkitdirectory: true, hidden: true}
-                : {type: 'file', accept, hidden: true});
+                : {type: 'file', accept, hidden: true, multiple});
             input.addEventListener('change', async () => {
                 const files = input.files;
                 if (files?.length) {
-                    await onFile(directory ? files : files[0]);
+                    await onFile((directory || multiple) ? files : files[0]);
                 }
                 input.value = '';
             });
@@ -8843,9 +9271,9 @@ function createFlasher(deps) {
             return () => input.click();
         };
         const chooseFolder = filePicker('', pickRelease, true);
-        const chooseFirmware = filePicker('.bin,application/octet-stream', async (file) => {
+        const chooseFirmware = filePicker('.bin,application/octet-stream', async (files) => {
             try {
-                await pickFirmware(file);
+                await pickFirmware(files);
                 state.fromRelease = false;
                 logLine(`${t('flUseOther')}: ${state.firmware.name} · ${kb(state.firmware.size)}`);
             } catch (e) {
@@ -8853,7 +9281,7 @@ function createFlasher(deps) {
                 toast(t('error') + ': ' + e.message, 8000);
             }
             rerender();
-        });
+        }, false, true);
         // a backup file chosen goes back to its chip at once (the program flash one: back to the stock firmware)
         const restorePicker = (chip) => filePicker('.bin,application/octet-stream', async (file) => {
             const data = new Uint8Array(await file.arrayBuffer());
@@ -8906,8 +9334,13 @@ function createFlasher(deps) {
         } else if (task === 'install') {
             panel = [stepList([{
                 title: t('flInstallStock'), done: !!state.finished.install, sub: state.finished.install || t('flInstallSub'),
-                action: button(t('flInstall'), 'upload', () => withPort((p) => doWrite(p, t('flInstallStock'),
-                    [{chip: CHIP_PROGRAM, image: true, name: state.firmware.name, data: state.firmware.image}],
+                // the data first: until the new firmware is there nothing reads it (the stock firmware's fonts
+                // and voice prompts had that place)
+                action: button(t('flInstall'), 'upload', () => withPort((p) => doWrite(p, t('flInstallStock'), [
+                    ...(state.firmware.data ? [{chip: CHIP_DATA, fwdata: true, name: 'opendmr_data.bin',
+                        data: state.firmware.data}] : []),
+                    {chip: CHIP_PROGRAM, image: true, name: state.firmware.name.split(' + ')[0],
+                        data: state.firmware.image}],
                     'install'), 'install'),
                 {primary: true, disabled: !release || !state.firmware}),
             }])];
@@ -9270,6 +9703,7 @@ const __codeplug_csv = (() => {
 
 const {MODES, POWER_LEVELS, STEPS_HZ, P25_NAC_DEFAULT, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, TA_TX, CALL_TYPES, APRS_CONFIGS_MAX, newAprsConfig, toneFromCodeplug, toneToCodeplug, frequencyValid, DCS} = __codeplug_codeplug;
 const L = __codeplug_layout;
+const TG = __codeplug_tg_more;
 const gb = __gb2312;
 const FILES = {
     channels: 'Channels.csv',
@@ -9446,11 +9880,13 @@ function exportCsv(cp) {
         ...cp.contacts.map((c) => [c.name, c.id, CONTACT_TYPES[CALL_TYPES.indexOf(c.callType)],
             c.timeslot === 0 ? 'Disabled' : c.timeslot])])});
     const byIndex = new Map(cp.contacts.map((c) => [c.index, c.name]));
+    // 32 contact columns as other CPS write, more only for a longer list (#525)
+    const tgColumns = Math.max(L.RX_GROUP_CONTACTS, ...cp.rxGroups.map((g) => g.contacts.length));
     files.push({name: FILES.tgLists, text: csvText([
-        ['TG List Name', ...Array.from({length: L.RX_GROUP_CONTACTS}, (_, i) => `Contact${i + 1}`)],
+        ['TG List Name', ...Array.from({length: tgColumns}, (_, i) => `Contact${i + 1}`)],
         ...cp.rxGroups.map((g) => {
             const names = g.contacts.map((i) => byIndex.get(i)).filter((n) => n !== undefined);
-            return [g.name, ...names, ...new Array(L.RX_GROUP_CONTACTS - names.length).fill('')];
+            return [g.name, ...names, ...new Array(tgColumns - names.length).fill('')];
         })])});
     files.push({name: FILES.aprs, text: csvText([['APRS config Name', 'SSID', 'Via1', 'Via1 SSID', 'Via2', 'Via2 SSID',
         'Icon table', 'Icon', 'Comment text', 'Ambiguity', 'Use position', 'Latitude', 'Longitude', 'TX Frequency',
@@ -9808,8 +10244,8 @@ function importCsv(cp, files, {replace = false, newChannel}) {
                 const i = contactIndex(m, true);
                 if (!i) {
                     ctx.warn(`contact "${m}" not in the contacts, left out`);
-                } else if (members.length >= L.RX_GROUP_CONTACTS) {
-                    ctx.warn(`${L.RX_GROUP_CONTACTS} contacts at most, "${m}" left out`);
+                } else if (members.length >= TG.MAX) {
+                    ctx.warn(`${TG.MAX} contacts at most, "${m}" left out`);
                 } else {
                     members.push(i);
                 }
@@ -11724,7 +12160,16 @@ const {Codeplug, M17_CAN_MAX, MODES, NXDN_RAN_MAX, P25_NAC_ANY, POWER_LEVELS, ST
 const {t} = __i18n;
 const {button, check, el, field, iconButton, intRange, mhz, nameInput, pageHead, parseMhz, searchBox, select, valueInput} = __ui_dom;
 const {parseDegrees, showDegrees} = __ui_pages_aprs;
+const DL = __codeplug_dstar_lists;
 const {app, counts} = __ui_state;
+// A D-STAR channel's repeater (OpenDMR #592): the D-STAR settings' (General), or a place of the D-STAR repeaters list
+function dstarRepeaterOptions() {
+    const d = app.codeplug.dstar;
+    const settings = (d.repeater && d.module) ? `${d.repeater} ${d.module}` : '—';
+    return [[0, `${t('dstarSettingsRepeater')} (${settings})`],
+        ...app.codeplug.dstarRepeaters.map((r, i) => [i + 1, r]).filter(([, r]) => DL.repeaterUsable(r))
+            .map(([n, r]) => [n, `${n}: ${r.call} ${r.module}`])];
+}
 function contactName(index) {
     const c = app.codeplug.contacts.find((x) => x.index === index);
     return c ? c.name : '';
@@ -11805,6 +12250,8 @@ function channelEditor(ch, opts) {
                 ysf ? field(t('ysfVoice'), select([[0, t('ysfDn')], [1, t('ysfVw')]], ch.ysfVw ? 1 : 0,
                     (v) => set('ysfVw')(v === '1')), {help: 'helpYsfVoice'}) : null,
                 dstar ? check(t('dstarViaRepeater'), ch.dstarRepeater, set('dstarRepeater'), 'helpDstarViaRepeater') : null,
+                dstar ? field(t('dstarChannelRepeater'), select(dstarRepeaterOptions(), ch.dstarRepeaterNumber || 0,
+                    (v) => set('dstarRepeaterNumber')(+v)), {help: 'helpDstarChannelRepeater'}) : null,
                 (nxdn || m17 || ysf || dstar) ? null : p25 ? field(t('nac'), valueInput(ch.nac, set('nac'), (s) => {
                     const hex = s.trim().split(/\s/)[0];
                     const v = /^[0-9a-fA-F]{1,3}$/.test(hex) ? parseInt(hex, 16) : NaN;
@@ -11958,7 +12405,9 @@ function viewChannels(main) {
         }
         if (ch.mode === 'D-STAR') {
             const d = app.codeplug.dstar;
-            return ch.dstarRepeater ? `RPT ${d.repeater || '?'} ${d.module || '?'}` : 'DIRECT';
+            const r = app.codeplug.dstarRepeaters[(ch.dstarRepeaterNumber || 0) - 1];
+            return !ch.dstarRepeater ? 'DIRECT' : DL.repeaterUsable(r) ? `RPT ${r.call} ${r.module}` :
+                `RPT ${d.repeater || '?'} ${d.module || '?'}`;
         }
         return [ch.rxTone, ch.txTone].some((x) => x) ? `${ch.rxTone || '—'} / ${ch.txTone || '—'}` : '';
     }
@@ -13036,9 +13485,11 @@ const __ui_pages_general = (() => {
 // The general page
 
 const BOOT = __codeplug_boot_image;
+const UT = __codeplug_user_tones;
+const DL = __codeplug_dstar_lists;
 const {t} = __i18n;
 const {VERSION} = __version;
-const {button, check, el, field, intRange, nameInput, pageHead, pickFiles, select, toast, valueInput} = __ui_dom;
+const {button, check, el, field, iconButton, intRange, nameInput, pageHead, pickFiles, select, toast, valueInput} = __ui_dom;
 const {app, buildTime, checkUnsaved, firmwareRelease} = __ui_state;
 /* ---- general ---- */
 
@@ -13162,6 +13613,122 @@ function dstarCard() {
             field(t('dstarMessage'), asciiInput(d.message, 20, (v) => (d.message = v.replace(/ +$/, '')), false))));
 }
 
+// D-STAR repeaters (a custom data block, OpenDMR #592): numbered places a D-STAR channel chooses from (Channels: its
+// repeater); the rows filled so far and one empty to add. A place keeps its number: emptied, the channels choosing it
+// go through the D-STAR settings' repeater
+// An input of the D-STAR tables, as wide as its text
+function narrow(input, em) {
+    input.style.width = em + 'em';
+    return input;
+}
+
+function dstarRepeatersCard() {
+    const list = app.codeplug.dstarRepeaters;
+    const modules = [['', '—'], ...'ABCDE'.split('').map((m) => [m, m])];
+    const body = el('tbody');
+    const fill = () => {
+        let last = -1;
+        list.forEach((r, i) => (r.call || r.module) && (last = i));
+        body.replaceChildren(...list.slice(0, Math.min(DL.REPEATERS_MAX, last + 2)).map((r, i) => el('tr', {},
+            el('td', {class: 'dim'}, String(i + 1)),
+            el('td', {}, narrow(asciiInput(r.call, 7, (v) => {
+                r.call = v.trim();
+                fill();
+            }), 7)),
+            el('td', {}, select(modules, r.module, (v) => {
+                r.module = v;
+                fill();
+            })))));
+    };
+    fill();
+    return el('div', {class: 'card form-card'},
+        el('h3', {class: 'card-title'}, t('dstarRepeaters')),
+        el('p', {class: 'muted'}, t('helpDstarRepeaters')),
+        el('div', {class: 'table-wrap'}, el('table', {class: 'grid'},
+            el('thead', {}, el('tr', {}, ['#', t('dstarRepeater'), t('dstarModule')].map((k) => el('th', {}, k)))),
+            body)));
+}
+
+// D-STAR contacts (a custom data block, OpenDMR #524): a name and a YOUR each, picked on the radio with # on a D-STAR
+// channel; the rows and one empty to add
+function dstarContactsCard() {
+    const list = app.codeplug.dstarContacts;
+    const body = el('tbody');
+    const fill = () => {
+        const rows = list.map((c, i) => el('tr', {},
+            el('td', {}, narrow(asciiInput(c.name, 16, (v) => (c.name = v.replace(/ +$/, '')), false), 10)),
+            el('td', {}, narrow(asciiInput(c.your, 8, (v) => {
+                c.your = v.replace(/ +$/, '');
+                if (!c.your.trim()) {
+                    list.splice(i, 1); // no YOUR: gone (it would end the list on the radio)
+                    fill();
+                }
+            }), 7)),
+            el('td', {}, iconButton('trash', t('delete'), () => {
+                list.splice(i, 1);
+                fill();
+                checkUnsaved();
+            }))));
+        if (list.length < DL.CONTACTS_MAX) {
+            const add = {name: '', your: ''};
+            rows.push(el('tr', {},
+                el('td', {}, narrow(asciiInput('', 16, (v) => (add.name = v.replace(/ +$/, '')), false), 10)),
+                el('td', {}, narrow(asciiInput('', 8, (v) => {
+                    add.your = v.replace(/ +$/, '');
+                    if (add.your.trim()) {
+                        list.push(add);
+                        fill();
+                    }
+                }), 7)),
+                el('td', {})));
+        }
+        body.replaceChildren(...rows);
+    };
+    fill();
+    return el('div', {class: 'card form-card'},
+        el('h3', {class: 'card-title'}, t('dstarContacts')),
+        el('p', {class: 'muted'}, t('helpDstarContacts')),
+        el('div', {class: 'table-wrap'}, el('table', {class: 'grid'},
+            el('thead', {}, el('tr', {}, [t('name'), 'YOUR', ''].map((k) => el('th', {}, k)))),
+            body)));
+}
+
+// The user's tones (a custom data block, OpenDMR #364): each a list of Hz/ms notes; empty: the radio's built-in tone
+// (talk permit: none, then only DMR's start beep option). Heard here with Play, a preset to start from
+function userTonesCard() {
+    const tones = app.codeplug.userTones;
+    const labels = {boot: 'toneBoot', talkPermit: 'toneTalkPermit', lowBattery: 'toneLowBattery'};
+    const row = (slot) => {
+        const input = el('input', {value: UT.format(tones[slot]), spellcheck: false, placeholder: t('toneBuiltIn')});
+        const set = (notes) => {
+            tones[slot] = notes;
+            input.value = UT.format(notes);
+            input.classList.remove('invalid');
+            checkUnsaved();
+        };
+        input.addEventListener('change', () => {
+            const notes = UT.parse(input.value.trim());
+            if (notes === null) {
+                input.classList.add('invalid');
+                toast(t('toneBad'));
+                return;
+            }
+            set(notes);
+        });
+        return el('div', {class: 'field wide'},
+            el('label', {}, t(labels[slot])),
+            input,
+            el('div', {class: 'id-sources', style: 'margin-top:4px'},
+                button(t('tonePlay'), null, () => UT.play(tones[slot].length ? tones[slot] : UT.PRESETS[slot]), 'ghost'),
+                button(t('tonePreset'), null, () => set(UT.PRESETS[slot].map((n) => [...n])), 'ghost'),
+                button(t('toneClear'), null, () => set([]), 'ghost')));
+    };
+    return el('div', {class: 'card form-card'},
+        el('h3', {class: 'card-title'}, t('tonesTitle')),
+        el('p', {class: 'muted'}, t('tonesIntro')),
+        el('div', {class: 'fields'}, ...UT.SLOTS.map(row)));
+}
+
 function viewGeneral(main) {
     const g = app.codeplug.general;
     const info = app.radio ? [
@@ -13180,7 +13747,10 @@ function viewGeneral(main) {
                     field(t('nxdnId'), valueInput(g.nxdnId || '', (v) => (g.nxdnId = v || 0),
                         (s) => (s === '' ? 0 : intRange(1, 65535)(s)), (v) => v || ''), {help: 'helpNxdnId'}))),
             dstarCard(),
+            dstarRepeatersCard(),
+            dstarContactsCard(),
             bootImageCard(),
+            userTonesCard(),
             el('div', {class: 'card form-card'},
                 el('h3', {class: 'card-title'}, t('radioInfo')),
                 info ? el('dl', {class: 'info'}, info.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))
@@ -13727,6 +14297,7 @@ const __ui_pages_lists = (() => {
 // The zones and TG lists pages: the list, the members, the candidates
 
 const L = __codeplug_layout;
+const TG = __codeplug_tg_more;
 const {t} = __i18n;
 const {el, field, iconButton, mhz, nameInput, pageHead, searchBox, toast} = __ui_dom;
 const {app, counts} = __ui_state;
@@ -13881,7 +14452,7 @@ function viewRxGroups(main) {
         candidates: () => app.codeplug.contacts.filter((c) => c.callType === 'group').map((c) => c.index),
         label: (i) => byIndex.get(i)?.name ?? `#${i}`,
         sub: (i) => byIndex.get(i)?.id ?? '',
-        max: L.RX_GROUP_CONTACTS,
+        max: TG.MAX,
         fullText: t('listFull'),
         membersTitle: t('contactsInList'),
         add: () => {
