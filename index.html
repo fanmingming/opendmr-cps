@@ -1601,7 +1601,7 @@ async function fetchAmateurGroup() {
     } catch (e) {
         // no storage: fetched each time
     }
-    const r = await fetch('https://bh3hni.cn/tle.txt', {cache: 'no-store'});
+    const r = await fetch('/tle.txt', {cache: 'no-store'});
     const text = await r.text();
     const found = parseTleText(text);
     if (!r.ok || !found.length) {
