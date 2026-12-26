@@ -1,0 +1,80 @@
+name: Auto Update pages TLE
+
+on:
+  schedule:
+    - cron: '0 0,12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-pages-tle
+  cancel-in-progress: false
+
+jobs:
+  update-tle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pages
+        uses: actions/checkout@v5
+        with:
+          ref: pages
+
+      - name: Fetch and convert TLE data
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          url = "https://adept-voltage-674.appspot.com/satdata?function=fullTLE"
+          req = Request(url, headers={"User-Agent": "Mozilla/5.0 (GitHub-Actions-TLE)"})
+          with urlopen(req, timeout=60) as response:
+              data = json.load(response)
+
+          if not isinstance(data, list) or not data:
+              raise ValueError("TLE response must be a non-empty list")
+
+          lines = []
+          for index, item in enumerate(data):
+              if not isinstance(item, dict):
+                  raise ValueError(f"TLE entry {index} must be an object")
+
+              desc = item.get("description")
+              line1 = item.get("line1")
+              line2 = item.get("line2")
+
+              if not isinstance(line1, str) or not isinstance(line2, str):
+                  raise ValueError(f"TLE entry {index} missing line1/line2")
+
+              line1 = line1.strip()
+              line2 = line2.strip()
+              if not line1.startswith("1 ") or not line2.startswith("2 "):
+                  raise ValueError(f"TLE entry {index} has invalid line prefixes")
+
+              if isinstance(desc, str) and desc.strip():
+                  lines.append(" ".join(desc.split()))
+              lines.append(line1)
+              lines.append(line2)
+
+          if not lines:
+              raise ValueError("No valid TLE lines produced")
+
+          output = Path("tle.txt")
+          output.parent.mkdir(parents=True, exist_ok=True)
+          output.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+          PY
+
+      - name: Commit and push changes
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tle.txt
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Update TLE data ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git push origin HEAD:refs/heads/pages
+          fi
