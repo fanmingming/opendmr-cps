@@ -44,7 +44,7 @@ export function radioBaud(baud) {
 }
 export const SPEED_SETTING_KEY = 'opendmr-cable-speed';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const AREA_FLASH = 1;
+export const AREA_FLASH = 1;
 const AREA_RADIO_INFO = 9;
 const AREA_LANGUAGES = 10;
 const AREA_DEBUG = 11;
