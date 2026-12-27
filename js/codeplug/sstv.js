@@ -1,15 +1,18 @@
-// SSTV images in the radio's flash window (OpenDMR #662, src/services/sstv_store.h): two slots of 1 MB, the image
-// received last at 0x300000 and the image to send at 0x400000. A slot (little endian):
+// SSTV images in the radio's flash window (OpenDMR #662, #778, src/services/sstv_store.h): 0x300000 - 0x4FEFFF, the
+// image to send at 0x400000, the received ones anywhere else from a sector's start (a firmware before #778: one, at
+// 0x300000). An image (little endian):
 //   +0      "SSTV", version 1, the mode's VIS code, 2 reserved; cols, lines, frames, record (u16 each); the time (u32,
-//           seconds since 1970, 0: not known); the frequency (u32, 10 Hz); the tone's offset (i16, Hz)
+//           seconds since 1970, 0: not known); the frequency (u32, 10 Hz); the tone's offset (i16, Hz), 2 reserved; a
+//           received image's number (u32, the newest has the highest; 0 or 0xFFFFFFFF: from before #778)
 //   +256    a byte a frame: 0x00 there, 0xFF not
 //   +1024   the end: 0x00 complete, 0x0F ended early, 0xFF still coming (or cut by a power off)
 //   +4096   the frames' records: each colour scan of the frame at the mode's width, one byte a pixel (0 black, 255
 //           white), in the order sent (src/services/sstv_modes.c)
 
-export const SLOT_RX = 0x300000;
+const AREA = 0x300000;
+const AREA_END = 0x4FF000;
 export const SLOT_TX = 0x400000;
-export const SLOT_SIZE = 0x100000;
+const SHOWN = 16; // frames a received image has at least (less: a false start, the radio does not count it)
 const MARKS = 256;
 const END_MARK = 1024;
 const DATA = 4096;
@@ -188,8 +191,8 @@ export function buildSlot(m, records, time) {
     return out;
 }
 
-// A slot's first sector (header, marks, end): {mode, frames, written, have, end, time, freq (Hz), offset}; null: no
-// image of ours there
+// A slot's first sector (header, marks, end): {mode, frames, written, have, end, time, freq (Hz), offset, number}; null:
+// no image of ours there
 export function parseHead(sector) {
     const v = new DataView(sector.buffer, sector.byteOffset, sector.byteLength);
     if (sector[0] !== 0x53 || sector[1] !== 0x53 || sector[2] !== 0x54 || sector[3] !== 0x56 || sector[4] !== 1) {
@@ -203,8 +206,43 @@ export function parseHead(sector) {
     const n = frames(mode);
     const have = [...sector.subarray(MARKS, MARKS + n)].map((b) => b === 0);
     return {mode, frames: n, written: have.filter((h) => h).length, have, end: sector[END_MARK],
-        time: v.getUint32(16, true), freq: v.getUint32(20, true) * 10, offset: v.getInt16(24, true)};
+        time: v.getUint32(16, true), freq: v.getUint32(20, true) * 10, offset: v.getInt16(24, true),
+        number: (v.getUint32(28, true) + 1) >>> 0 ? v.getUint32(28, true) : 0};
 }
+
+// The end of an image at base with so many frames there, whole sectors
+const endOf = (base, m, n) => base + (Math.ceil((DATA + (n * recordBytes(m))) / SECTOR) * SECTOR);
+
+// The received images, the newest first: [{base, end, head}], found as the radio does (sstv_store.c next_image()).
+// peek(address): the 4 bytes there; sector(address): the sector, checked; progress(done, all): bytes looked at
+export async function findReceived(peek, sector, progress = () => {}) {
+    const tx = parseHead(await sector(SLOT_TX));
+    const txEnd = tx ? endOf(SLOT_TX, tx.mode, tx.frames) : SLOT_TX;
+    const found = [];
+    for (let at = AREA; at < AREA_END;) {
+        progress(at - AREA, AREA_END - AREA);
+        if (at === SLOT_TX) {
+            at = Math.max(txEnd, at + SECTOR);
+            continue;
+        }
+        // two of the four enough: a byte garbled on the cable does not hide an image, the sector is checked
+        const like = [...await peek(at)].filter((b, i) => b === 'SSTV'.charCodeAt(i)).length >= 2;
+        const head = like ? parseHead(await sector(at)) : null;
+        if (head && head.have.slice(0, SHOWN).every((h) => h)) {
+            const end = endOf(at, head.mode, head.have.lastIndexOf(true) + 1);
+            if ((end <= AREA_END) && !((at < txEnd) && (end > SLOT_TX) && tx)) {
+                found.push({base: at, end, head});
+                at = end;
+                continue;
+            }
+        }
+        at += SECTOR;
+    }
+    return found.sort((a, b) => b.head.number - a.head.number);
+}
+
+// The received images the image to send in mode m would be written over
+export const inTheWay = (found, m) => found.filter((x) => (x.base < SLOT_TX + slotBytes(m)) && (x.end > SLOT_TX));
 
 export const dataAt = (slot) => slot + DATA;
 export const END_COMPLETE = 0x00;
