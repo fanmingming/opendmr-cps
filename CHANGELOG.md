@@ -1,5 +1,17 @@
 # Changelog / 版本记录
 
+## 0.15.2 (2026-12-27)
+
+Goes with OpenDMR 0.13.2. 配合 OpenDMR 0.13.2。
+
+- **SSTV**: OpenDMR 0.13.2 keeps many received pictures; **Read received images** lists them all, newest first, to read
+  one or all and save as PNG. Writing the picture to send asks first when it would take the place of received ones
+  ([#115](https://github.com/va3bpf/opendmr-cps/pull/115), OpenDMR [#778](https://github.com/va3bpf/OpenDMR/issues/778)).
+  **SSTV**：OpenDMR 0.13.2 能保存多张收到的图；**读取收到的图** 把它们全部列出来，最新的在前，可以读一张或全部，存成 PNG。
+  写入要发送的图时，如果会占掉收到的图，会先问一下。
+- Settings: **DTMF receive** (Display options), off by default ([#114](https://github.com/va3bpf/opendmr-cps/pull/114), OpenDMR [#763](https://github.com/va3bpf/OpenDMR/issues/763)).
+  设置：**接收DTMF**（显示选项），默认关闭。
+
 ## 0.15.1 (2026-12-25)
 
 Goes with OpenDMR 0.13.1. 配合 OpenDMR 0.13.1。
