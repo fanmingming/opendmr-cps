@@ -1,9 +1,10 @@
 // The SSTV page (OpenDMR #662): the image the radio sends, made from a picture and written to the radio on its own (not
-// with the codeplug), and the radio's two images read back: the one received last and the one to send
+// with the codeplug), and the radio's images read back: the received ones and the one to send
 
 import * as SSTV from '../../codeplug/sstv.js';
 import {t} from '../../i18n.js';
 import {icon} from '../../icons.js';
+import {AREA_FLASH} from '../../radio/link.js';
 import {button, download, el, field, pageHead, pickFiles, progress, select, status, timeStamp, toast} from '../dom.js';
 import {app, beginTransfer, endTransfer, fileStem, online, render} from '../state.js';
 
@@ -14,7 +15,8 @@ let modeIndex = 0;        // SSTV.MODES
 let whole = false;        // the whole picture with black bars, else cut to the mode's shape
 let prepared = null;      // {key, mode, rgba}: the picture at the mode's size
 let busy = false;
-const slots = {rx: null, tx: null}; // read back: {head, rgba} or {head: null} (no image there)
+let sent = null;          // the image to send read back: {head, rgba}, {head: null} (none there)
+let received = null;      // the received ones, the newest first: [{base, end, head, rgba (once read)}]
 
 const duration = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 
@@ -112,8 +114,17 @@ function writeImage() {
         const data = SSTV.buildSlot(p.mode, SSTV.encode(p.mode, p.rgba), Math.floor(Date.now() / 1000));
         const first = SSTV.SLOT_TX / SSTV.SECTOR;
         const count = data.length / SSTV.SECTOR;
+        const lost = SSTV.inTheWay(await findReceived(), p.mode);
+        if (lost.length) {
+            await app.link.speedDown(); // it falls back by itself while the question waits
+            if (!window.confirm(t('sstvWriteAsk').replace('{n}', lost.length))) {
+                status('');
+                return;
+            }
+        }
         status(t('idSpeed'));
         await app.link.speedUp(SSTV.SLOT_TX);
+        received = received?.filter((x) => !lost.some((l) => l.base === x.base)) ?? null;
         const put = async (k, bytes, n) => {
             await app.link.writeVerifiedSector(first + k, bytes, (baud) => {
                 status(t('idRetrySlower').replace('{baud}', baud));
@@ -126,61 +137,120 @@ function writeImage() {
             await put(k, data.subarray(k * SSTV.SECTOR, (k + 1) * SSTV.SECTOR), k + 1);
         }
         await put(0, data.subarray(0, SSTV.SECTOR), count + 1);
-        slots.tx = {head: SSTV.parseHead(data.subarray(0, SSTV.SECTOR)), rgba: SSTV.decode(p.mode,
+        sent = {head: SSTV.parseHead(data.subarray(0, SSTV.SECTOR)), rgba: SSTV.decode(p.mode,
             data.subarray(SSTV.dataAt(0)), new Array(SSTV.frames(p.mode)).fill(true))};
         status(t('sstvWritten'));
         toast(t('sstvWritten'));
     });
 }
 
-function readSlot(which) {
-    const base = (which === 'rx') ? SSTV.SLOT_RX : SSTV.SLOT_TX;
+// The received images' headers, the newest first (in a transfer)
+async function findReceived() {
+    const checks = {};
+    status(t('sstvLooking'));
+    await app.link.speedUp(SSTV.SLOT_TX, true); // reads: a speed the CH340 reads at too (link.js)
+    const peek = async (at) => {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                return await app.link.read(AREA_FLASH, at, 4);
+            } catch (e) {
+                if (attempt >= 2) {
+                    throw e;
+                }
+            }
+        }
+    };
+    return SSTV.findReceived(peek, (at) => app.link.readCheckedSector(checks, at), progress);
+}
+
+// The image at base, its header read before (in a transfer): its colours; what: before the progress
+async function readImage(base, head, what = '') {
+    const m = head.mode;
+    const sectors = Math.ceil((head.frames * SSTV.recordBytes(m)) / SSTV.SECTOR);
+    const wanted = Math.ceil(((head.have.lastIndexOf(true) + 1) * SSTV.recordBytes(m)) / SSTV.SECTOR);
+    const data = new Uint8Array(sectors * SSTV.SECTOR);
+    const checks = {};
+    await app.link.speedUp(SSTV.dataAt(base), true);
+    for (let k = 0; k < wanted; k++) { // behind the last frame there may be another image
+        data.set(await app.link.readCheckedSector(checks, SSTV.dataAt(base) + (k * SSTV.SECTOR)), k * SSTV.SECTOR);
+        progress(k + 1, wanted);
+        status(`${t('sstvReading')} ${what}${Math.floor(100 * (k + 1) / wanted)}% (${app.link.baud} baud)`);
+    }
+    return SSTV.decode(m, data, head.have);
+}
+
+const linesText = (h) => `${h.written * SSTV.linesFrame(h.mode)} / ${h.mode.lines}`;
+
+function readSent() {
     return transfer(async () => {
         status(t('sstvReading'));
-        const checks = {};
-        const head = SSTV.parseHead(await app.link.readCheckedSector(checks, base));
-        if (!head) {
-            slots[which] = {head: null};
-            status(t('sstvSlotEmpty'));
-            return;
-        }
-        const m = head.mode;
-        const bytes = head.frames * SSTV.recordBytes(m);
-        const sectors = Math.ceil(bytes / SSTV.SECTOR);
-        const data = new Uint8Array(sectors * SSTV.SECTOR);
-        await app.link.speedUp(SSTV.dataAt(base), true); // reads: a speed the CH340 reads at too (link.js)
-        for (let k = 0; k < sectors; k++) {
-            data.set(await app.link.readCheckedSector(checks, SSTV.dataAt(base) + (k * SSTV.SECTOR)), k * SSTV.SECTOR);
-            progress(k + 1, sectors);
-            status(`${t('sstvReading')} ${Math.floor(100 * (k + 1) / sectors)}% (${app.link.baud} baud)`);
-        }
-        slots[which] = {head, rgba: SSTV.decode(m, data, head.have)};
-        status(`${m.name} ${head.written * SSTV.linesFrame(m)}/${m.lines}`);
+        const head = SSTV.parseHead(await app.link.readCheckedSector({}, SSTV.SLOT_TX));
+        sent = {head, rgba: head ? await readImage(SSTV.SLOT_TX, head) : null};
+        status(head ? `${head.mode.name} ${linesText(head)}` : t('sstvSlotEmpty'));
     });
 }
 
-function slotView(which) {
-    const s = slots[which];
-    const read = el('button', {disabled: !online() || busy, onclick: () => readSlot(which)}, icon('download'),
-        t(which === 'rx' ? 'sstvReadRx' : 'sstvReadTx'));
-    if (!s) {
-        return el('div', {class: 'sstv-slot'}, read);
-    }
-    if (!s.head) {
-        return el('div', {class: 'sstv-slot'}, read, el('p', {class: 'muted'}, t('sstvSlotEmpty')));
-    }
-    const h = s.head;
+function readReceived() {
+    return transfer(async () => {
+        const before = received ?? [];
+        received = await findReceived();
+        for (const x of received) { // read before: kept (the same image, no more of it now)
+            const old = before.find((b) => (b.base === x.base) && (b.head.number === x.head.number) &&
+                (b.head.time === x.head.time) && (b.head.written === x.head.written));
+            x.rgba = old?.rgba;
+        }
+        status(received.length ? t('sstvFound').replace('{n}', received.length) : t('sstvSlotEmpty'));
+    });
+}
+
+// Images of the list read, in its order; the header first again: the radio may have received another there since
+function readImages(list) {
+    return transfer(async () => {
+        for (const [i, x] of list.entries()) {
+            const head = SSTV.parseHead(await app.link.readCheckedSector({}, x.base));
+            if (!head || (head.number !== x.head.number) || (head.time !== x.head.time)) {
+                received = null;
+                throw new Error(t('sstvChanged'));
+            }
+            x.rgba = await readImage(x.base, x.head, (list.length > 1) ? `${i + 1}/${list.length} ` : '');
+        }
+        const h = list[list.length - 1].head;
+        status((list.length > 1) ? t('sstvFound').replace('{n}', received.length) : `${h.mode.name} ${linesText(h)}`);
+    });
+}
+
+function details(h, tone) {
     const end = (h.end === SSTV.END_COMPLETE) ? t('sstvComplete')
         : (h.end === SSTV.END_EARLY) ? t('sstvEndedEarly') : t('sstvIncomplete');
-    return el('div', {class: 'sstv-slot'}, read,
-        imageCanvas(h.mode, s.rgba),
-        el('dl', {class: 'info'},
-            el('dt', {}, t('sstvMode')), el('dd', {}, h.mode.name),
-            el('dt', {}, t('sstvLines')), el('dd', {}, `${h.written * SSTV.linesFrame(h.mode)} / ${h.mode.lines} · ${end}`),
-            h.time ? [el('dt', {}, t('sstvTime')), el('dd', {}, new Date(h.time * 1000).toLocaleString())] : null,
-            h.freq ? [el('dt', {}, t('sstvFrequency')), el('dd', {}, `${(h.freq / 1e6).toFixed(5)} MHz`)] : null,
-            (which === 'rx') ? [el('dt', {}, t('sstvOffset')), el('dd', {}, `${h.offset} Hz`)] : null),
-        button(t('sstvSavePng'), 'save', () => savePng(h.mode, s.rgba, which)));
+    return el('dl', {class: 'info'},
+        el('dt', {}, t('sstvMode')), el('dd', {}, h.mode.name),
+        el('dt', {}, t('sstvLines')), el('dd', {}, `${linesText(h)} · ${end}`),
+        h.time ? [el('dt', {}, t('sstvTime')), el('dd', {}, new Date(h.time * 1000).toLocaleString())] : null,
+        h.freq ? [el('dt', {}, t('sstvFrequency')), el('dd', {}, `${(h.freq / 1e6).toFixed(5)} MHz`)] : null,
+        tone ? [el('dt', {}, t('sstvOffset')), el('dd', {}, `${h.offset} Hz`)] : null);
+}
+
+const readButton = (label, onclick) => el('button', {disabled: !online() || busy, onclick}, icon('download'), label);
+
+function sentView() {
+    return el('div', {class: 'sstv-slot'}, readButton(t('sstvReadTx'), readSent),
+        !sent ? null : !sent.head ? el('p', {class: 'muted'}, t('sstvSlotEmpty')) : [
+            imageCanvas(sent.head.mode, sent.rgba), details(sent.head, false),
+            button(t('sstvSavePng'), 'save', () => savePng(sent.head.mode, sent.rgba, 'tx'))]);
+}
+
+function receivedView() {
+    const unread = (received ?? []).filter((x) => !x.rgba);
+    return el('div', {class: 'sstv-slot'},
+        el('div', {class: 'id-sources'}, readButton(t('sstvReadRx'), readReceived),
+            (unread.length > 1) ? readButton(t('sstvReadAll'), () => readImages(unread)) : null),
+        (received && !received.length) ? el('p', {class: 'muted'}, t('sstvSlotEmpty')) : null,
+        (received ?? []).map((x, i) => el('div', {class: 'sstv-slot'},
+            el('h5', {}, `${i + 1} / ${received.length}`),
+            x.rgba ? imageCanvas(x.head.mode, x.rgba) : null,
+            details(x.head, true),
+            x.rgba ? button(t('sstvSavePng'), 'save', () => savePng(x.head.mode, x.rgba, `rx${i + 1}`))
+                : readButton(t('sstvRead'), () => readImages([x])))));
 }
 
 export function viewSstv(main) {
@@ -216,6 +286,6 @@ export function viewSstv(main) {
             el('div', {class: 'card form-card'},
                 el('h3', {class: 'card-title'}, t('sstvRadioTitle')),
                 el('p', {class: 'muted'}, t('sstvRadioIntro')),
-                el('h4', {}, t('sstvReceived')), slotView('rx'),
-                el('h4', {}, t('sstvToSend')), slotView('tx'))));
+                el('h4', {}, t('sstvReceived')), receivedView(),
+                el('h4', {}, t('sstvToSend')), sentView())));
 }
