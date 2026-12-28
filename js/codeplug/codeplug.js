@@ -170,7 +170,10 @@ function writeName(img, at, length, text) {
     img.set(bytes, at);
 }
 
-// Tones: '' none, '88.5' CTCSS, 'D023N' / 'D023I' DCS (codeplug.c css_from_codeplug, tones.h)
+// The alarm tones that open the squelch (receive only; OpenDMR tones.h TONES_ALARM: 0x4000 and the Hz in BCD)
+export const ALARM_TONES = ['1050', '1750'];
+
+// Tones: '' none, '88.5' CTCSS, 'D023N' / 'D023I' DCS, '1050' / '1750' alarm (codeplug.c css_from_codeplug, tones.h)
 export function toneFromCodeplug(v) {
     if ((v === 0) || (v === 0xFFFF)) {
         return '';
@@ -178,6 +181,10 @@ export function toneFromCodeplug(v) {
     if ((v & 0xC000) === 0) {
         const tenths = fromBcd(v);
         return Number.isNaN(tenths) ? '' : (tenths / 10).toFixed(1);
+    }
+    if ((v & 0xC000) === 0x4000) {
+        const hz = (v & 0x3FFF).toString(16);
+        return ALARM_TONES.includes(hz) ? hz : '';
     }
     const code = ((v & 0x0FFF) === 0x345) ? 0x346 : (v & 0x0FFF); // D345 (not a DCS code) in older lists: D346 (#206)
     return 'D' + code.toString(16).padStart(3, '0') + ((v & 0x4000) ? 'I' : 'N');
@@ -187,6 +194,9 @@ export function toneToCodeplug(text) {
     const t = String(text ?? '').trim().toUpperCase();
     if (t === '') {
         return 0xFFFF;
+    }
+    if (ALARM_TONES.includes(t)) {
+        return 0x4000 | parseInt(t, 16);
     }
     const dcs = /^D?([0-7]{3})([NI])$/.exec(t);
     if (dcs) {
@@ -200,8 +210,8 @@ export function toneToCodeplug(text) {
     return toBcd(Math.round(hz * 10));
 }
 
-export function toneChoices() {
-    return ['', ...CTCSS.map((t) => (t / 10).toFixed(1)),
+export function toneChoices(receive) {
+    return ['', ...CTCSS.map((t) => (t / 10).toFixed(1)), ...(receive ? ALARM_TONES : []),
         ...DCS.map((c) => 'D' + c.toString(16).padStart(3, '0') + 'N'),
         ...DCS.map((c) => 'D' + c.toString(16).padStart(3, '0') + 'I')];
 }
