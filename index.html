@@ -2710,7 +2710,10 @@ function writeName(img, at, length, text) {
     img.set(bytes, at);
 }
 
-// Tones: '' none, '88.5' CTCSS, 'D023N' / 'D023I' DCS (codeplug.c css_from_codeplug, tones.h)
+// The alarm tones that open the squelch (receive only; OpenDMR tones.h TONES_ALARM: 0x4000 and the Hz in BCD)
+const ALARM_TONES = ['1050', '1750'];
+
+// Tones: '' none, '88.5' CTCSS, 'D023N' / 'D023I' DCS, '1050' / '1750' alarm (codeplug.c css_from_codeplug, tones.h)
 function toneFromCodeplug(v) {
     if ((v === 0) || (v === 0xFFFF)) {
         return '';
@@ -2718,6 +2721,10 @@ function toneFromCodeplug(v) {
     if ((v & 0xC000) === 0) {
         const tenths = fromBcd(v);
         return Number.isNaN(tenths) ? '' : (tenths / 10).toFixed(1);
+    }
+    if ((v & 0xC000) === 0x4000) {
+        const hz = (v & 0x3FFF).toString(16);
+        return ALARM_TONES.includes(hz) ? hz : '';
     }
     const code = ((v & 0x0FFF) === 0x345) ? 0x346 : (v & 0x0FFF); // D345 (not a DCS code) in older lists: D346 (#206)
     return 'D' + code.toString(16).padStart(3, '0') + ((v & 0x4000) ? 'I' : 'N');
@@ -2727,6 +2734,9 @@ function toneToCodeplug(text) {
     const t = String(text ?? '').trim().toUpperCase();
     if (t === '') {
         return 0xFFFF;
+    }
+    if (ALARM_TONES.includes(t)) {
+        return 0x4000 | parseInt(t, 16);
     }
     const dcs = /^D?([0-7]{3})([NI])$/.exec(t);
     if (dcs) {
@@ -2740,8 +2750,8 @@ function toneToCodeplug(text) {
     return toBcd(Math.round(hz * 10));
 }
 
-function toneChoices() {
-    return ['', ...CTCSS.map((t) => (t / 10).toFixed(1)),
+function toneChoices(receive) {
+    return ['', ...CTCSS.map((t) => (t / 10).toFixed(1)), ...(receive ? ALARM_TONES : []),
         ...DCS.map((c) => 'D' + c.toString(16).padStart(3, '0') + 'N'),
         ...DCS.map((c) => 'D' + c.toString(16).padStart(3, '0') + 'I')];
 }
@@ -3559,7 +3569,7 @@ class Codeplug {
     }
 }
 
-return {MODES, DIGITAL_MODES, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, DSTAR_BLOCK_TYPE, CustomDataDamaged, NXDN_ID_BLOCK_TYPE, LANGUAGE_BLOCK_TYPE, P25_NAC_DEFAULT, P25_NAC_ANY, CALL_TYPES, POWER_LEVELS, STEPS_HZ, CTCSS, DCS, BANDS, frequencyValid, frequencyCanTransmit, LOCKOUT_BLOCK_TYPE, LOCKOUTS_MAX, TA_TX, toneFromCodeplug, toneToCodeplug, toneChoices, degreesFromFixed24, degreesToFixed24, APRS_CONFIG_SIZE, APRS_CONFIGS_MAX, APRS_SYMBOL_NAMES, aprsSymbolChoices, aprsSymbolOf, newAprsConfig, Codeplug};
+return {MODES, DIGITAL_MODES, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, DSTAR_BLOCK_TYPE, CustomDataDamaged, NXDN_ID_BLOCK_TYPE, LANGUAGE_BLOCK_TYPE, P25_NAC_DEFAULT, P25_NAC_ANY, CALL_TYPES, POWER_LEVELS, STEPS_HZ, CTCSS, DCS, BANDS, frequencyValid, frequencyCanTransmit, LOCKOUT_BLOCK_TYPE, LOCKOUTS_MAX, TA_TX, ALARM_TONES, toneFromCodeplug, toneToCodeplug, toneChoices, degreesFromFixed24, degreesToFixed24, APRS_CONFIG_SIZE, APRS_CONFIGS_MAX, APRS_SYMBOL_NAMES, aprsSymbolChoices, aprsSymbolOf, newAprsConfig, Codeplug};
 })();
 
 // ---- js/lang/en.js ----
@@ -9434,7 +9444,7 @@ return {createFlasher};
 // ---- js/version.js ----
 const __version = (() => {
 // The version of this editor (CHANGELOG.md; tagged v<VERSION> in git)
-const VERSION = '0.15.2';
+const VERSION = '0.15.3';
 
 return {VERSION};
 })();
@@ -9716,7 +9726,7 @@ const __codeplug_csv = (() => {
 //     zones and APRS configurations with a name the codeplug has replace that one, the others are added
 // With an error nothing is changed.
 
-const {MODES, POWER_LEVELS, STEPS_HZ, P25_NAC_DEFAULT, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, TA_TX, CALL_TYPES, APRS_CONFIGS_MAX, newAprsConfig, toneFromCodeplug, toneToCodeplug, frequencyValid, DCS} = __codeplug_codeplug;
+const {MODES, POWER_LEVELS, STEPS_HZ, P25_NAC_DEFAULT, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX, TA_TX, CALL_TYPES, APRS_CONFIGS_MAX, newAprsConfig, toneFromCodeplug, toneToCodeplug, ALARM_TONES, frequencyValid, DCS} = __codeplug_codeplug;
 const L = __codeplug_layout;
 const TG = __codeplug_tg_more;
 const gb = __gb2312;
@@ -9976,7 +9986,7 @@ function tone(text, warn) {
     try {
         v = toneToCodeplug(t);
     } catch (e) {
-        return fail(`"${text}" is not a tone (None, 88.5, D023N, D023I)`);
+        return fail(`"${text}" is not a tone (None, 88.5, D023N, D023I, to receive also 1050, 1750)`);
     }
     if ((v & 0x8000) && !DCS.includes(v & 0x0FFF)) {
         warn(`"${text}" is not one of the 104 DCS codes: none set`);
@@ -10367,6 +10377,10 @@ function importCsv(cp, files, {replace = false, newChannel}) {
             ch.taTx2 = ta(r.cell('TS2_TA_Tx ID', 'TS2_TA_Tx'));
             ch.rxTone = tone(r.cell('RX Tone'), (w) => ctx.warn(`RX Tone ${w}`));
             ch.txTone = tone(r.cell('TX Tone'), (w) => ctx.warn(`TX Tone ${w}`));
+            if (ALARM_TONES.includes(ch.txTone)) {
+                ctx.warn(`TX Tone "${ch.txTone}" is to receive only: none set`);
+                ch.txTone = '';
+            }
             ch.squelch = squelch(r.cell('Squelch'));
             ch.power = power(r.cell('Power'));
             ch.rxOnly = bool(r.cell('Rx Only'));
@@ -12229,7 +12243,7 @@ function channelEditor(ch, opts) {
                 draw();
             }
         };
-        const tones = toneChoices().map((v) => [v, v === '' ? t('none') : v]);
+        const tones = (receive) => toneChoices(receive).map((v) => [v, v === '' ? t('none') : v]);
         const sections = [
             el('div', {class: 'section'}, el('h4', {}, t('secBasic')), el('div', {class: 'fields'},
                 opts.vfo ? null : field(t('name'), nameInput(ch.name, 16, set('name')), {wide: true}),
@@ -12244,8 +12258,8 @@ function channelEditor(ch, opts) {
                 })),
             )),
             analog ? el('div', {class: 'section'}, el('h4', {}, t('secAnalog')), el('div', {class: 'fields'},
-                field(t('rxTone'), select(tones, ch.rxTone, set('rxTone'))),
-                field(t('txTone'), select(tones, ch.txTone, set('txTone'))),
+                field(t('rxTone'), select(tones(true), ch.rxTone, set('rxTone'))),
+                field(t('txTone'), select(tones(false), ch.txTone, set('txTone'))),
                 ch.mode === 'FM' ? field(t('bandwidth'), select([[0, t('narrow')], [1, t('wideBw')]], ch.wide ? 1 : 0,
                     (v) => set('wide')(v === '1'))) : null,
                 field(t('squelch'), select([[0, t('fromRadio')], ...Array.from({length: 21}, (_, i) => [i + 1, (i * 5) + '%'])],
