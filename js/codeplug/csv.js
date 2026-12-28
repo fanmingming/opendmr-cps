@@ -15,7 +15,7 @@
 
 import {MODES, POWER_LEVELS, STEPS_HZ, P25_NAC_DEFAULT, NXDN_RAN_DEFAULT, NXDN_RAN_MAX, M17_CAN_MAX, YSF_DGID_MAX,
     TA_TX, CALL_TYPES, APRS_CONFIGS_MAX, newAprsConfig,
-    toneFromCodeplug, toneToCodeplug, frequencyValid, DCS} from './codeplug.js';
+    toneFromCodeplug, toneToCodeplug, ALARM_TONES, frequencyValid, DCS} from './codeplug.js';
 import * as L from './layout.js';
 import * as TG from './tg_more.js';
 import * as gb from '../gb2312.js';
@@ -276,7 +276,7 @@ function tone(text, warn) {
     try {
         v = toneToCodeplug(t);
     } catch (e) {
-        return fail(`"${text}" is not a tone (None, 88.5, D023N, D023I)`);
+        return fail(`"${text}" is not a tone (None, 88.5, D023N, D023I, to receive also 1050, 1750)`);
     }
     if ((v & 0x8000) && !DCS.includes(v & 0x0FFF)) {
         warn(`"${text}" is not one of the 104 DCS codes: none set`);
@@ -667,6 +667,10 @@ export function importCsv(cp, files, {replace = false, newChannel}) {
             ch.taTx2 = ta(r.cell('TS2_TA_Tx ID', 'TS2_TA_Tx'));
             ch.rxTone = tone(r.cell('RX Tone'), (w) => ctx.warn(`RX Tone ${w}`));
             ch.txTone = tone(r.cell('TX Tone'), (w) => ctx.warn(`TX Tone ${w}`));
+            if (ALARM_TONES.includes(ch.txTone)) {
+                ctx.warn(`TX Tone "${ch.txTone}" is to receive only: none set`);
+                ch.txTone = '';
+            }
             ch.squelch = squelch(r.cell('Squelch'));
             ch.power = power(r.cell('Power'));
             ch.rxOnly = bool(r.cell('Rx Only'));

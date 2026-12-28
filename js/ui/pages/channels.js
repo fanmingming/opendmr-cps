@@ -62,7 +62,7 @@ function channelEditor(ch, opts) {
                 draw();
             }
         };
-        const tones = toneChoices().map((v) => [v, v === '' ? t('none') : v]);
+        const tones = (receive) => toneChoices(receive).map((v) => [v, v === '' ? t('none') : v]);
         const sections = [
             el('div', {class: 'section'}, el('h4', {}, t('secBasic')), el('div', {class: 'fields'},
                 opts.vfo ? null : field(t('name'), nameInput(ch.name, 16, set('name')), {wide: true}),
@@ -77,8 +77,8 @@ function channelEditor(ch, opts) {
                 })),
             )),
             analog ? el('div', {class: 'section'}, el('h4', {}, t('secAnalog')), el('div', {class: 'fields'},
-                field(t('rxTone'), select(tones, ch.rxTone, set('rxTone'))),
-                field(t('txTone'), select(tones, ch.txTone, set('txTone'))),
+                field(t('rxTone'), select(tones(true), ch.rxTone, set('rxTone'))),
+                field(t('txTone'), select(tones(false), ch.txTone, set('txTone'))),
                 ch.mode === 'FM' ? field(t('bandwidth'), select([[0, t('narrow')], [1, t('wideBw')]], ch.wide ? 1 : 0,
                     (v) => set('wide')(v === '1'))) : null,
                 field(t('squelch'), select([[0, t('fromRadio')], ...Array.from({length: 21}, (_, i) => [i + 1, (i * 5) + '%'])],
