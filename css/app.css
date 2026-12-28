@@ -393,7 +393,10 @@ table.grid td.name { font-weight: 550; max-width: 220px; overflow: hidden; text-
 /* ---- general ---- */
 .debug-log { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; white-space: pre-wrap;
   word-break: break-all; max-height: 320px; overflow: auto; margin: 0; }
-.general-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
+.general-cards {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; align-content: start;
+    flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; /* the page scrolls here, its head stays */
+}
 .card-title { margin: 0 0 14px; font-size: 14px; }
 dl.info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
 dl.info dt { color: var(--muted); }
