@@ -1,5 +1,15 @@
 # Changelog / 版本记录
 
+## 0.15.3 (2026-12-28)
+
+Goes with OpenDMR 0.13.3. 配合 OpenDMR 0.13.3。
+
+- **1050 and 1750 Hz as the receive tone** of an FM channel: the radio stays quiet until that tone comes, for example
+  the alert tone of a NOAA weather channel. Use it with OpenDMR 0.13.3 or newer. An older CPS shows these tones as a
+  DCS code ([#118](https://github.com/va3bpf/opendmr-cps/pull/118), OpenDMR [#800](https://github.com/va3bpf/OpenDMR/issues/800)).
+  **FM 信道的接收音可以选 1050 和 1750 Hz**：平时静音，收到这个信号音才打开，比如 NOAA 天气频道的警报音。要配合
+  OpenDMR 0.13.3 或更新的版本；旧版写频软件会把它们显示成 DCS 码。
+
 ## 0.15.2 (2026-12-27)
 
 Goes with OpenDMR 0.13.2. 配合 OpenDMR 0.13.2。
