@@ -417,7 +417,10 @@ table.grid td.name { font-weight: 550; max-width: 220px; overflow: hidden; text-
 /* ---- general ---- */
 .debug-log { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; white-space: pre-wrap;
   word-break: break-all; max-height: 320px; overflow: auto; margin: 0; }
-.general-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
+.general-cards {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; align-content: start;
+    flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; /* the page scrolls here, its head stays */
+}
 .card-title { margin: 0 0 14px; font-size: 14px; }
 dl.info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
 dl.info dt { color: var(--muted); }
@@ -452,6 +455,7 @@ textarea { font: 12px/1.4 ui-monospace, Consolas, monospace; width: 100%; paddin
 dialog.dialog { padding: 18px; width: min(720px, 92vw); border: 1px solid var(--line); color: var(--text); }
 dialog.dialog::backdrop { background: rgba(10, 15, 25, .35); }
 dialog.dialog h3 { margin: 0 0 10px; }
+.settings-diff { max-height: 45vh; overflow: auto; margin-top: 10px; } /* a file's settings against the radio's */
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .pick-list { max-height: 55vh; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
 .item.pick { cursor: pointer; }
@@ -846,7 +850,7 @@ const ZONES = 0x8030;
 const ZONE_FORMAT_CHECK = 0x8060; // byte 15: 0 - 4 with 80 channels a zone (a channel number's high byte)
 const CHANNEL_BANKS_HEADER = FLASH_PART + 0x7B1B0; // banks 1 - 7: 16 byte table, then 128 channels
 const CONTACTS = FLASH_PART + 0x87620;
-const RX_GROUP_LENGTHS = FLASH_PART + 0x8D620; // a byte a list, 0: not in use
+const RX_GROUP_LENGTHS = FLASH_PART + 0x8D620; // a byte a list: its contacts + 1, 0: not in use
 const RX_GROUPS = FLASH_PART + 0x8D6A0;
 const CUSTOM_DATA = FLASH_PART;     // "OpenGD77", u32 1, then blocks: type (u32), length (u32), data
 const CUSTOM_DATA_END = FLASH_PART + 0x10000;
@@ -1078,7 +1082,7 @@ const db3 = (v) => `${(2 - v) * 3}dB`;
 
 // An item: o offset, s size (1, 2, 4), b [shift, mask] in that field, signed; c choices [value, en, zh, es], or a number
 // n [min, max] with f(value) -> its label; inv: a bool shown the other way round; when(s): applies; at: the field's
-// base address when not SETTINGS
+// base address when not SETTINGS; own: of this one radio, not taken from a file (fileDifferences())
 const GROUPS = [
     {key: 'general', en: 'General', zh: '通用', es: 'General', items: [
         {id: 'keyLong', en: 'Key long', zh: '长按', es: 'Pulsación larga', o: 103, s: 1, n: [1, 90], f: tenths},
@@ -1086,7 +1090,7 @@ const GROUPS = [
         {id: 'autoLock', en: 'Auto lock', zh: '自动锁键', es: 'Bloqueo automático', o: 105, s: 1, n: [0, 30],
             f: (v) => (v === 0 ? ['Off', '关', 'Desactivado'] : `${v >> 1}${v & 1 ? '.5' : ''}min`)},
         {id: 'hotspot', en: 'Hotspot', zh: '热点', es: 'Hotspot', o: 83, s: 1, c: [[0, 'Off', '关', 'Desactivado'], [1, 'MMDVM', 'MMDVM', 'MMDVM'], [2, 'BlueDV', 'BlueDV', 'BlueDV']]},
-        {id: 'battCal', en: 'Batt. Cal', zh: '电池校准', es: 'Calib. batería', o: 97, s: 1, b: [0, 15], n: [0, 10],
+        {id: 'battCal', own: true, en: 'Batt. Cal', zh: '电池校准', es: 'Calib. batería', o: 97, s: 1, b: [0, 15], n: [0, 10],
             f: (v) => `${v > 5 ? '+' : v < 5 ? '-' : ''}${(Math.abs(v - 5) / 10).toFixed(1)}V`},
         {id: 'eco', en: 'Eco level', zh: '省电级别', es: 'Nivel de ahorro', o: 101, s: 1, n: [0, 5], f: (v) => String(v)},
         {id: 'safePowerOn', en: 'Safe power-on', zh: '安全开机', es: 'Encendido seguro', o: 36, s: 4, b: [14, 1], c: ONOFF},
@@ -1096,7 +1100,7 @@ const GROUPS = [
         {id: 'apoRf', en: 'Sleep: RF is activity', zh: '睡眠：信号算操作', es: 'Sleep: RF is activity', o: 36, s: 4, b: [13, 1], c: [[0, 'No', '否', 'No'], [1, 'Yes', '是', 'Sí']],
             when: (g) => g('apo') !== 0},
         {id: 'satellite', en: 'Satellite', zh: '卫星', es: 'Satélite', o: 36, s: 4, b: [9, 1], c: [[0, 'Manual', '手动', 'Manual'], [1, 'Auto', '自动', 'Automático']]},
-        {id: 'gps', en: 'GPS', zh: 'GPS', es: 'GPS', o: 106, s: 1, c: [[0, 'Not detected', '未检测到', 'No detectado'], [1, 'Off', '关', 'Desactivado'], [2, 'On', '开', 'Activado'], [3, 'NMEA', 'NMEA', 'NMEA']]},
+        {id: 'gps', own: true, en: 'GPS', zh: 'GPS', es: 'GPS', o: 106, s: 1, c: [[0, 'Not detected', '未检测到', 'No detectado'], [1, 'Off', '关', 'Desactivado'], [2, 'On', '开', 'Activado'], [3, 'NMEA', 'NMEA', 'NMEA']]},
         // a language code: English, or a language file in the radio (the Languages page); the page builds its list
         {id: 'language', en: 'Language', zh: '语言', es: 'Idioma', o: 36, s: 4, b: [19, 1], language: true},
     ]},
@@ -1213,6 +1217,7 @@ class RadioSettings {
         this.dtmfDirty = false; // the DTMF timing (written on its own: not in the settings)
         this.extraDirty = false; // OpenDMR's extra options block (written on its own)
         this.languageDirty = false;
+        this.fromFile = false; // of an opened file: a write asks whether they go to the radio
         const item = BY_ID.get('language');
         const v = this.field(item);
         this.language = (Math.floor(v / (2 ** item.b[0])) & item.b[1]) ? 'zh' : 'en'; // bit 19: Chinese
@@ -1321,6 +1326,19 @@ class RadioSettings {
             return false;
         }
         return !item.when || item.when((id) => this.get(id));
+    }
+
+    // The settings that differ in radio (another RadioSettings) and can be set there: [{item, file, radio}], the values
+    // of both. Left out: the radio's own, the language (a block of its own), values the item doesn't have
+    fileDifferences(radio) {
+        if (!this.valid || !radio.valid) {
+            return [];
+        }
+        const has = (item, v) => (item.c ? item.c.some(([x]) => x === v) : (v >= item.n[0] && v <= item.n[1]));
+        return GROUPS.flatMap((g) => g.items)
+            .filter((item) => !item.own && !item.language && this.applies(item) && (item.at !== EXTRA_OPTIONS || radio.extraValid))
+            .map((item) => ({item, file: this.get(item.id), radio: radio.get(item.id)}))
+            .filter((d) => d.file !== d.radio && has(d.item, d.file));
     }
 }
 
@@ -3023,8 +3041,11 @@ class Codeplug {
         }
         this.rxGroups = [];
         for (let i = 0; i < L.RX_GROUPS_MAX; i++) {
-            if (img[L.RX_GROUP_LENGTHS + i] !== 0) {
-                const at = L.RX_GROUPS + (i * L.RX_GROUP_SIZE);
+            const at = L.RX_GROUPS + (i * L.RX_GROUP_SIZE);
+            const length = img[L.RX_GROUP_LENGTHS + i]; // its contacts + 1
+            // Erased flash is no list: its length 0xFF, or a valid one over an erased record (this CPS wrote erased
+            // ones back so before OpenDMR #815)
+            if ((length !== 0) && (length <= L.RX_GROUP_CONTACTS + 1) && (u16(img, at + 16) !== 0xFFFF)) {
                 const contacts = [];
                 for (let j = 0; j < L.RX_GROUP_CONTACTS; j++) {
                     const c = u16(img, at + 16 + (2 * j));
@@ -3679,6 +3700,13 @@ const LANG = {
         checkZoneChannel: 'Zone {name}: channel {number} does not exist',
         checkGroupContact: 'TG list {name}: contact {number} does not exist',
         writeAnyway: 'Write anyway',
+        fileSettings: 'Radio settings in the file',
+        fileSettingsAsk: 'These radio settings of the opened file are not the ones in the radio. Write them too?',
+        fileSettingsName: 'Setting',
+        fileSettingsFile: 'File',
+        fileSettingsRadio: 'Radio now',
+        fileSettingsKeep: 'Keep the radio\'s',
+        fileSettingsWrite: 'Write the file\'s',
         zoneFull: 'A zone holds at most 80 channels',
         listFull: 'A TG list holds at most 64 contacts',
         filter: 'Filter',
@@ -5480,6 +5508,13 @@ const LANG = {
         checkZoneChannel: '区域 {name}：信道 {number} 不存在',
         checkGroupContact: 'TG 列表 {name}：联系人 {number} 不存在',
         writeAnyway: '仍然写入',
+        fileSettings: '文件里的电台设置',
+        fileSettingsAsk: '打开的文件里，下面这些电台设置和电台现在的不同。要一起写入吗？',
+        fileSettingsName: '设置',
+        fileSettingsFile: '文件',
+        fileSettingsRadio: '电台现在',
+        fileSettingsKeep: '保留电台的',
+        fileSettingsWrite: '写入文件的',
         zoneFull: '区域最多 80 个信道',
         listFull: 'TG 列表最多 64 个联系人',
         filter: '筛选',
@@ -10693,6 +10728,213 @@ function validationLines(report, t) {
 return {validateCodeplug, validationLines};
 })();
 
+// ---- js/codeplug/languages.js ----
+const __codeplug_languages = (() => {
+// The radio's interface languages and fonts (OpenDMR docs/i18n.en.md): language files (<code>.json) in 8 slots of
+// 16 KB, font files (cjk.bin) behind a directory sector, in the external flash below the codeplug window. Keep in step
+// with OpenDMR tools/text/langfile.py, tools/fonts/mkfont_pack.py, src/services/language.c, src/graphics/font_cjk.c.
+
+const {crc32} = __codeplug_oddb;
+const SECTOR = 4096;
+const LANGUAGE_ADDRESS = 0x280000;
+const SLOT_SIZE = 0x4000;
+const SLOTS = 8;
+const FONT_DIRECTORY = 0x2A0000;
+const FONT_ADDRESS = 0x2A1000;
+const FONT_END = 0x68C000; // OpenDMR font_cjk.h FONT_FLASH_END (0x630000 before the 24 px names)
+const FONTS_MAX = 16;
+const SLOT_MAGIC = 'DM32LANG';
+const HEADER_SIZE = 92;
+const FONT_MAGIC = 'DM32FNT1';
+const DIRECTORY_MAGIC = 'DM32FDIR';
+const SPEC = /%[-+ #0-9.*]*[a-zA-Z%]/g; // the format specifiers of a string
+const enc = new TextEncoder();
+
+// The languages the chosen folder brings (opendmr-languages), ticked unless the user unticks them
+const DEFAULT_TICKED = ['zh', 'es'];
+const NAMES = {en: 'English', zh: '中文', es: 'Español'};
+
+function fnv1a(name) {
+    let h = 0x811C9DC5;
+    for (const b of enc.encode(name)) {
+        h = Math.imul(h ^ b, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+}
+
+const ascii = (bytes) => String.fromCharCode(...bytes);
+const cstr = (bytes) => {
+    const end = bytes.indexOf(0);
+    return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end));
+};
+const u32 = (b, at) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
+const u16 = (b, at) => b[at] | (b[at + 1] << 8);
+function pad(data) { // to whole sectors, 0xFF after
+    const out = new Uint8Array(Math.ceil(data.length / SECTOR) * SECTOR).fill(0xFF);
+    out.set(data);
+    return out;
+}
+
+function field(text, size) {
+    const out = new Uint8Array(size);
+    out.set(enc.encode(text).subarray(0, size - 1));
+    return out;
+}
+
+// A language file: {doc, errors, warnings}; english: en.json's document, to check against when known
+function checkLanguage(doc, english = null) {
+    const errors = [];
+    const warnings = [];
+    if (doc?.format !== 1) {
+        errors.push('format must be 1');
+    }
+    for (const [key, max] of [['code', 7], ['name', 31], ['english_name', 23]]) {
+        if (typeof doc?.[key] !== 'string' || !doc[key]) {
+            errors.push(`${key} is missing`);
+        } else if (enc.encode(doc[key]).length > max) {
+            errors.push(`${key} is longer than ${max} bytes`);
+        }
+    }
+    if (typeof doc?.code === 'string' && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,3})?$/.test(doc.code)) {
+        errors.push(`code "${doc.code}" is not a language code`);
+    }
+    if (doc?.font !== undefined && (typeof doc.font !== 'string' || doc.font.length > 7)) {
+        errors.push('font must be a name of at most 7 characters');
+    }
+    const strings = doc?.strings;
+    if (!strings || typeof strings !== 'object' || !Object.keys(strings).length) {
+        errors.push('strings is missing');
+        return {errors, warnings};
+    }
+    for (const [key, value] of Object.entries(strings)) {
+        if (!/^TEXT_[A-Z0-9_]+$/.test(key)) {
+            errors.push(`${key}: not a TEXT_x name`);
+        } else if (typeof value !== 'string' || value.includes('\0')) {
+            errors.push(`${key}: not a string`);
+        }
+    }
+    if (errors.length) {
+        return {errors, warnings};
+    }
+    if (buildSlot(doc).length > SLOT_SIZE) {
+        errors.push(`more than a ${SLOT_SIZE} byte slot`);
+    }
+    if (english) {
+        const en = english.strings;
+        for (const [key, value] of Object.entries(strings)) {
+            if (!(key in en)) {
+                warnings.push(`${key}: not in English`);
+            } else if ((value.match(SPEC) ?? []).join() !== (en[key].match(SPEC) ?? []).join()) {
+                errors.push(`${key}: format ${(value.match(SPEC) ?? []).join(' ')} (English ${(en[key].match(SPEC) ?? []).join(' ')})`);
+            }
+        }
+        const missing = Object.keys(en).filter((k) => !(k in strings));
+        if (missing.length) {
+            warnings.push(`${missing.length} missing (shown in English)`);
+        }
+    } else {
+        // no reference: the radio checks each string's format against its English one too
+        for (const [key, value] of Object.entries(strings)) {
+            if (/%[^-+ #0-9.*a-zA-Z%]/.test(value)) {
+                warnings.push(`${key}: a % that is no format`);
+            }
+        }
+    }
+    return {errors, warnings};
+}
+
+// The 16 KB slot of a language file, as the radio reads it (language.c)
+function buildSlot(doc) {
+    const entries = Object.entries(doc.strings);
+    const blobs = entries.map(([, v]) => enc.encode(v));
+    const start = HEADER_SIZE + (6 * entries.length);
+    const length = start + blobs.reduce((n, b) => n + b.length + 1, 0);
+    const out = new Uint8Array(length);
+    out.set(enc.encode(SLOT_MAGIC), 0);
+    out.set(field(doc.code, 8), 16);
+    out.set(field(doc.name, 32), 24);
+    out.set(field(doc.english_name, 24), 56);
+    out.set(field(doc.font ?? '', 8), 80);
+    const v = new DataView(out.buffer);
+    v.setUint32(8, length, true);
+    v.setUint16(88, entries.length, true);
+    let at = start;
+    entries.forEach(([key], i) => {
+        v.setUint32(HEADER_SIZE + (i * 6), fnv1a(key), true);
+        v.setUint16(HEADER_SIZE + (i * 6) + 4, at, true);
+        out.set(blobs[i], at);
+        at += blobs[i].length + 1;
+    });
+    v.setUint32(12, crc32(out.subarray(16)), true);
+    return out;
+}
+
+// A slot's header as the radio has it, null: empty or not a language
+function parseSlotHeader(bytes, slot) {
+    if (ascii(bytes.subarray(0, 8)) !== SLOT_MAGIC) {
+        return null;
+    }
+    return {slot, length: u32(bytes, 8), crc: u32(bytes, 12), code: cstr(bytes.subarray(16, 24)),
+        name: cstr(bytes.subarray(24, 56)), englishName: cstr(bytes.subarray(56, 80)), font: cstr(bytes.subarray(80, 88)),
+        count: u16(bytes, 88)};
+}
+
+// A font file: {name, length, error}
+function checkFont(bytes) {
+    if (bytes.length < 64 || ascii(bytes.subarray(0, 8)) !== FONT_MAGIC) {
+        return {error: 'not a font file'};
+    }
+    if (u32(bytes, 8) !== bytes.length || crc32(bytes.subarray(64)) !== u32(bytes, 12)) {
+        return {error: 'damaged (length or CRC)'};
+    }
+    return {name: cstr(bytes.subarray(16, 24)), length: bytes.length};
+}
+
+function parseDirectory(bytes) {
+    if (!bytes || ascii(bytes.subarray(0, 8)) !== DIRECTORY_MAGIC) {
+        return [];
+    }
+    const out = [];
+    for (let i = 0; i < Math.min(bytes[8], FONTS_MAX); i++) {
+        const e = 12 + (i * 20);
+        out.push({name: cstr(bytes.subarray(e, e + 8)), address: u32(bytes, e + 8), length: u32(bytes, e + 12),
+            crc: u32(bytes, e + 16)});
+    }
+    return out;
+}
+
+function buildDirectory(fonts) {
+    const out = new Uint8Array(SECTOR).fill(0xFF);
+    out.set(enc.encode(DIRECTORY_MAGIC), 0);
+    out[8] = fonts.length;
+    out[9] = out[10] = out[11] = 0;
+    const v = new DataView(out.buffer);
+    fonts.forEach((f, i) => {
+        const e = 12 + (i * 20);
+        out.set(field(f.name, 9).subarray(0, 8), e);
+        v.setUint32(e + 8, f.address, true);
+        v.setUint32(e + 12, f.length, true);
+        v.setUint32(e + 16, f.crc, true);
+    });
+    return out;
+}
+
+// Where a font of length bytes goes among the others (sector aligned, first free gap), null: no room
+function placeFont(fonts, length) {
+    const size = pad(new Uint8Array(length)).length;
+    let address = FONT_ADDRESS;
+    for (const f of [...fonts].sort((a, b) => a.address - b.address)) {
+        if (address + size <= f.address) {
+            break;
+        }
+        address = Math.max(address, f.address + (Math.ceil(f.length / SECTOR) * SECTOR));
+    }
+    return (address + size <= FONT_END) ? address : null;
+}
+
+return {SECTOR, LANGUAGE_ADDRESS, SLOT_SIZE, SLOTS, FONT_DIRECTORY, FONT_ADDRESS, FONT_END, FONTS_MAX, DEFAULT_TICKED, NAMES, fnv1a, pad, checkLanguage, buildSlot, parseSlotHeader, checkFont, parseDirectory, buildDirectory, placeFont};
+})();
+
 // ---- js/ui/state.js ----
 const __ui_state = (() => {
 // What the page parts share: the codeplug, the link, the radio, the tab shown; render() and counts()
@@ -10700,7 +10942,7 @@ const __ui_state = (() => {
 
 const {Codeplug} = __codeplug_codeplug;
 const L = __codeplug_layout;
-const {DTMF_DURATIONS_SIZE, EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE, SETTINGS, SETTINGS_SIZE} = __codeplug_settings;
+const {DTMF_DURATIONS_SIZE, EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE, RadioSettings, SETTINGS, SETTINGS_SIZE} = __codeplug_settings;
 const {t} = __i18n;
 const {$, el, fitTopbar, status, toast} = __ui_dom;
 const app = {
@@ -10867,6 +11109,15 @@ function radioSettingsPart(cp) {
     return SETTINGS_RANGES.map(([a, n], i) => hex((sent[i] ? cp.img : radio).subarray(a, a + n))).join(' ');
 }
 
+// The same as RadioSettings, null when not known: a file opened, the radio not read yet
+function radioSettings() {
+    const s = app.codeplug.settings;
+    if (s.dirty && s.valid) {
+        return s;
+    }
+    return app.radioImage ? new RadioSettings(app.radioImage) : null;
+}
+
 // The records as last put in the image (storeCodeplug(): Save file, Export CSV, Write radio): what a write sends
 let stored = null;
 
@@ -10936,7 +11187,432 @@ function watchUnsaved() {
     new MutationObserver(later).observe($('content'), {childList: true, subtree: true});
 }
 
-return {app, fileStem, setHooks, render, counts, firmwareRelease, buildTime, showRadio, online, linkFree, beginTransfer, endTransfer, setConnected, dataPart, recordsPart, settingsPart, snapshot, noteStored, lastStored, markKept, unsaved, showUnsaved, checkUnsaved, watchUnsaved};
+return {app, fileStem, setHooks, render, counts, firmwareRelease, buildTime, showRadio, online, linkFree, beginTransfer, endTransfer, setConnected, dataPart, recordsPart, settingsPart, snapshot, radioSettings, noteStored, lastStored, markKept, unsaved, showUnsaved, checkUnsaved, watchUnsaved};
+})();
+
+// ---- js/ui/pages/languages.js ----
+const __ui_pages_languages = (() => {
+// The languages page: the radio's interface languages and fonts
+
+const LG = __codeplug_languages;
+const ODDB = __codeplug_oddb;
+const {t} = __i18n;
+const {icon} = __icons;
+const {$, button, check, el, iconButton, pageHead, pickFiles, progress, status, toast} = __ui_dom;
+const {app, linkFree, online, render, setConnected} = __ui_state;
+/* ---- the radio's interface languages and fonts (OpenDMR docs/i18n.md) ---- */
+
+// The files the user chose (the languages folder of opendmr-languages: zh.json, es.json, cjk.bin ..., or single files). {languages: [{file, doc, errors, warnings, ticked}], fonts: [{file, bytes, name, error}]}
+let langSet = null;
+let langBusy = false;
+
+function loadLangFiles(files) { // {file name: Uint8Array}
+    const english = files['en.json'] ? JSON.parse(new TextDecoder().decode(files['en.json'])) : null;
+    const set = {languages: [], fonts: []};
+    for (const [file, bytes] of Object.entries(files)) {
+        if (/\.json$/i.test(file) && file !== 'en.json') {
+            let doc = null;
+            let result;
+            try {
+                doc = JSON.parse(new TextDecoder().decode(bytes));
+                result = LG.checkLanguage(doc, english);
+            } catch (e) {
+                result = {errors: [e.message], warnings: []};
+            }
+            set.languages.push({file, doc, ...result,
+                ticked: !result.errors.length && LG.DEFAULT_TICKED.includes(doc?.code)});
+        } else if (/\.bin$/i.test(file)) {
+            set.fonts.push({file, bytes, ...LG.checkFont(bytes)});
+        }
+    }
+    set.languages.sort((a, b) => a.file.localeCompare(b.file));
+    return set;
+}
+
+async function pickLangFiles(fileList) {
+    const files = {};
+    for (const f of fileList) {
+        if (/\.(json|bin)$/i.test(f.name)) {
+            files[f.name] = new Uint8Array(await f.arrayBuffer());
+        }
+    }
+    langSet = loadLangFiles(files);
+    render();
+}
+
+async function readRadioLangs() {
+    const slots = [];
+    for (let i = 0; i < LG.SLOTS; i++) {
+        const h = await app.link.readLanguageArea(LG.LANGUAGE_ADDRESS + (i * LG.SLOT_SIZE), 92);
+        if (h === null) {
+            return null; // a firmware before language files
+        }
+        slots.push(LG.parseSlotHeader(h, i));
+    }
+    const dir = await app.link.readLanguageArea(LG.FONT_DIRECTORY, 12 + (LG.FONTS_MAX * 20));
+    return {slots, fonts: LG.parseDirectory(dir)};
+}
+
+async function refreshRadioLangs() {
+    if (!online() || langBusy || !linkFree()) {
+        return;
+    }
+    langBusy = true;
+    try {
+        app.radioLangs = await readRadioLangs();
+        if (app.radioLangs === null) {
+            app.radioLangs = {old: true, slots: [], fonts: []};
+        }
+    } catch (e) {
+        toast(t('error') + ': ' + e.message, 6000);
+    } finally {
+        langBusy = false;
+        render();
+    }
+}
+
+// The radio's languages for the settings page's list: English, the ones in the radio, the one set
+function languageChoices(current) {
+    const out = new Map([['en', 'English']]);
+    for (const s of app.radioLangs?.slots ?? []) {
+        if (s && !out.has(s.code)) {
+            out.set(s.code, s.name || s.englishName);
+        }
+    }
+    for (const [code, name] of Object.entries(LG.NAMES)) {
+        if (!out.has(code)) {
+            out.set(code, name);
+        }
+    }
+    if (!out.has(current)) {
+        out.set(current, current);
+    }
+    return [...out];
+}
+
+async function writeSectors(address, data, done, total) {
+    for (let at = 0; at < data.length; at += LG.SECTOR) {
+        await app.link.writeVerifiedSector((address + at) / LG.SECTOR, data.subarray(at, at + LG.SECTOR), (baud) => {
+            status(t('idRetrySlower').replace('{baud}', baud));
+        }, true);
+        done.n += 1;
+        progress(done.n, total);
+        status(`${t('langWriting')} ${Math.floor(100 * done.n / total)}% (${app.link.baud} baud)`);
+    }
+}
+
+async function writeLanguages() {
+    if (!online() || langBusy || !langSet || !linkFree()) {
+        return;
+    }
+    const chosen = langSet.languages.filter((l) => l.ticked && !l.errors.length);
+    if (!chosen.length) {
+        return;
+    }
+    langBusy = true;
+    let started = false;
+    $('btnRead').disabled = true;
+    $('btnWrite').disabled = true;
+    render();
+    try {
+        const now = await readRadioLangs(); // at 115200: long replies are not safe faster on some cables
+        if (now === null) {
+            throw new Error(t('langOldFirmware'));
+        }
+        // the fonts the chosen languages need, unless the radio has the same
+        let fonts = now.fonts;
+        const fontJobs = [];
+        const lacking = chosen.filter((l) => l.doc.font && !fonts.some((f) => f.name === l.doc.font) &&
+            !langSet.fonts.some((f) => f.name === l.doc.font && !f.error));
+        if (lacking.length && !window.confirm(lacking.map((l) => t('langFontAsk').replace('{lang}', l.doc.name)
+            .replaceAll('{font}', `${l.doc.font}.bin`)).join('\n'))) {
+            return;
+        }
+        for (const name of new Set(chosen.map((l) => l.doc.font).filter((f) => f))) {
+            const file = langSet.fonts.find((f) => f.name === name && !f.error);
+            const there = fonts.find((f) => f.name === name);
+            if (!file) {
+                continue;
+            }
+            if (!there || there.length !== file.bytes.length || there.crc !== ODDB.crc32(file.bytes)) {
+                fontJobs.push(file);
+            }
+        }
+        // the languages: into the slot of the same code, else an empty one; left when the radio has the same
+        const slots = [...now.slots];
+        const langJobs = [];
+        for (const l of chosen) {
+            const data = LG.buildSlot(l.doc);
+            const crc = new DataView(data.buffer).getUint32(12, true);
+            let slot = slots.findIndex((s) => s?.code === l.doc.code);
+            if (slot >= 0 && slots[slot].length === data.length && slots[slot].crc === crc) {
+                continue;
+            }
+            if (slot < 0) {
+                slot = slots.findIndex((s) => !s);
+            }
+            if (slot < 0) {
+                throw new Error(t('langNoSlot'));
+            }
+            slots[slot] = {code: l.doc.code};
+            langJobs.push({slot, data: LG.pad(data)});
+        }
+        const total = fontJobs.reduce((n, f) => n + (LG.pad(f.bytes).length / LG.SECTOR) + 2, 0) +
+            langJobs.reduce((n, j) => n + (j.data.length / LG.SECTOR), 0);
+        if (!total) {
+            toast(t('langUpToDate'));
+            return;
+        }
+        started = true;
+        const done = {n: 0};
+        await app.link.speedUp(0);
+        for (const f of fontJobs) {
+            // out of the directory while it is rewritten: the radio does not draw from half a font
+            fonts = fonts.filter((x) => x.name !== f.name);
+            await writeSectors(LG.FONT_DIRECTORY, LG.buildDirectory(fonts), done, total);
+            const address = LG.placeFont(fonts, f.bytes.length);
+            if (address === null) {
+                throw new Error(t('langNoRoom').replaceAll('{font}', f.name));
+            }
+            await writeSectors(address, LG.pad(f.bytes), done, total);
+            fonts = [...fonts, {name: f.name, address, length: f.bytes.length, crc: ODDB.crc32(f.bytes)}];
+            await writeSectors(LG.FONT_DIRECTORY, LG.buildDirectory(fonts), done, total);
+        }
+        for (const j of langJobs) {
+            // the header's sector last: cut half way, the slot is not used
+            const address = LG.LANGUAGE_ADDRESS + (j.slot * LG.SLOT_SIZE);
+            await writeSectors(address + LG.SECTOR, j.data.subarray(LG.SECTOR), done, total);
+            await writeSectors(address, j.data.subarray(0, LG.SECTOR), done, total);
+        }
+        await app.link.reloadLanguages();
+        status(t('langWritten'));
+        toast(t('langWritten'));
+    } catch (e) {
+        toast(t('error') + ': ' + e.message, 8000);
+        status(t('error'));
+    } finally {
+        progress(0, 0);
+        try {
+            if (started && online()) {
+                await app.link.speedDown();
+                await app.link.closeScreen();
+            }
+            if (online()) {
+                app.radioLangs = await readRadioLangs() ?? {old: true, slots: [], fonts: []};
+            }
+        } catch (e) {
+            // the port went away
+        }
+        langBusy = false;
+        setConnected(!!app.link?.connected);
+    }
+}
+
+async function deleteFromRadio(kind, what) {
+    if (!online() || langBusy || !linkFree() || !window.confirm(t('langDeleteAsk').replace('{name}', what))) {
+        return;
+    }
+    langBusy = true;
+    render();
+    try {
+        if (kind === 'language') {
+            const s = app.radioLangs.slots.find((x) => x?.code === what);
+            await app.link.writeVerifiedSector((LG.LANGUAGE_ADDRESS + (s.slot * LG.SLOT_SIZE)) / LG.SECTOR,
+                new Uint8Array(LG.SECTOR).fill(0xFF), null, true);
+        } else {
+            await app.link.writeVerifiedSector(LG.FONT_DIRECTORY / LG.SECTOR,
+                LG.buildDirectory(app.radioLangs.fonts.filter((f) => f.name !== what)), null, true);
+        }
+        await app.link.reloadLanguages();
+        await app.link.closeScreen();
+        app.radioLangs = await readRadioLangs();
+    } catch (e) {
+        toast(t('error') + ': ' + e.message, 6000);
+    } finally {
+        langBusy = false;
+        render();
+    }
+}
+
+function viewLanguages(main) {
+    if (!langSet) {
+        langSet = loadLangFiles({}); // the user chooses the languages folder of opendmr-languages
+    }
+    if (online() && !app.radioLangs && !langBusy && !app.busy) {
+        refreshRadioLangs();
+    }
+    const fontState = (name) => {
+        if (!name) {
+            return t('langNoFontNeeded');
+        }
+        if (app.radioLangs?.fonts.some((f) => f.name === name)) {
+            return `${t('langFont')} ${name}: ${t('langFontInRadio')}`;
+        }
+        return langSet.fonts.some((f) => f.name === name && !f.error) ? `${t('langFont')} ${name}: ${t('langFontWritten')}`
+            : `${t('langFont')} ${name}: ${t('langFontNotHere')}`;
+    };
+    // needs a font the radio does not have and none was chosen: written, it shows "??"
+    const fontLacking = (name) => !!name && !app.radioLangs?.fonts.some((f) => f.name === name) &&
+        !langSet.fonts.some((f) => f.name === name && !f.error);
+    const fontWarning = (doc) => (fontLacking(doc.font) ?
+        el('p', {class: 'id-warn'}, t('langFontAsk').replace('{lang}', doc.name).replaceAll('{font}', `${doc.font}.bin`)) : null);
+    const rows = langSet.languages.map((l) => el('div', {class: 'lang-row'},
+        check(l.doc ? `${l.doc.name} · ${l.doc.english_name} (${l.doc.code})` : l.file, l.ticked && !l.errors.length, (v) => {
+            l.ticked = v;
+            render();
+        }),
+        el('div', {class: 'muted'}, l.errors.length ? l.errors.slice(0, 3).join('; ') :
+            [`${Object.keys(l.doc.strings).length} ${t('langStrings')}`, fontState(l.doc.font), ...l.warnings.slice(0, 1)].join(' · ')),
+        (l.ticked && !l.errors.length) ? fontWarning(l.doc) : null));
+    for (const f of langSet.fonts.filter((x) => x.error)) {
+        rows.push(el('div', {class: 'lang-row'}, el('div', {}, f.file), el('div', {class: 'muted'}, f.error)));
+    }
+    const kb = (n) => `${Math.round(n / 1024)} KB`;
+    const used = (app.radioLangs?.fonts ?? []).reduce((n, f) => n + LG.pad(new Uint8Array(f.length)).length, 0);
+    const inRadio = app.radioLangs?.old ? el('p', {class: 'id-warn'}, t('langOldFirmware')) : app.radioLangs ? el('div', {},
+        el('div', {class: 'lang-row'}, el('div', {}, 'English'), el('div', {class: 'muted'}, t('langBuiltIn'))),
+        ...app.radioLangs.slots.filter((s) => s).map((s) => el('div', {class: 'lang-row'},
+            el('div', {}, `${s.name} · ${s.englishName} (${s.code})`,
+                iconButton('trash', t('delete'), () => deleteFromRadio('language', s.code), 'ghost')),
+            el('div', {class: 'muted'}, `${s.count} ${t('langStrings')}` + (s.font ? ` · ${fontState(s.font)}` : '')),
+            (s.font && !app.radioLangs.fonts.some((f) => f.name === s.font)) ?
+                el('p', {class: 'id-warn'}, t('langFontAsk').replace('{lang}', s.name).replaceAll('{font}', `${s.font}.bin`)) : null)),
+        ...app.radioLangs.fonts.map((f) => el('div', {class: 'lang-row'},
+            el('div', {}, `${t('langFont')} ${f.name}`, iconButton('trash', t('delete'), () => deleteFromRadio('font', f.name), 'ghost')),
+            el('div', {class: 'muted'}, kb(f.length)))),
+        el('p', {class: 'muted'}, `${t('langSpace')}: ${kb(used)} / ${kb(LG.FONT_END - LG.FONT_ADDRESS)}`))
+        : el('p', {class: 'muted'}, online() ? t('langReading') : t('idConnectFirst'));
+    main.append(pageHead(t('languages')),
+        el('div', {class: 'general-cards'},
+            el('div', {class: 'card form-card'},
+                el('h3', {class: 'card-title'}, t('langFiles')),
+                el('p', {class: 'muted'}, langSet.languages.length ? t('langIntro') : t('langNoFiles')),
+                rows.length ? el('div', {class: 'lang-list'}, rows) : null,
+                el('div', {class: 'id-sources'},
+                    button(t('langPickFolder'), 'open', () => pickFiles({folder: true}, pickLangFiles)),
+                    button(t('langPickFiles'), 'open', () => pickFiles({accept: '.json,.bin', multiple: true}, pickLangFiles),
+                        'ghost')),
+                el('div', {class: 'id-write'},
+                    el('button', {class: 'primary', disabled: !online() || langBusy ||
+                        !langSet.languages.some((l) => l.ticked && !l.errors.length) || app.radioLangs?.old,
+                    onclick: writeLanguages}, icon('upload'), t('langWrite')),
+                    online() ? null : el('span', {class: 'muted'}, t('idConnectFirst'))),
+                el('p', {class: 'muted id-hint'}, t('langHint'))),
+            el('div', {class: 'card form-card'},
+                el('h3', {class: 'card-title'}, t('langInRadio')),
+                inRadio,
+                online() ? button(t('langReadRadio'), 'download', () => {
+                    if (!langBusy && linkFree()) {
+                        app.radioLangs = null;
+                        refreshRadioLangs();
+                    }
+                }, 'ghost') : null)));
+}
+
+return {languageChoices, viewLanguages};
+})();
+
+// ---- js/ui/pages/radio_settings.js ----
+const __ui_pages_radio_settings = (() => {
+// The radio settings page: the radio's own menus
+
+const {POWER_LEVELS} = __codeplug_codeplug;
+const {GROUPS} = __codeplug_settings;
+const {localText, t} = __i18n;
+const {button, el, intRange, pageHead, select, toast, valueInput} = __ui_dom;
+const {languageChoices} = __ui_pages_languages;
+const {app, render} = __ui_state;
+/* ---- the radio's own settings (its menus) ---- */
+
+let settingsGroup = GROUPS[0].key; // the group the Radio settings page shows
+
+const label = (x) => (Array.isArray(x) ? localText({en: x[0], zh: x[1], es: x[2]}) : x); // [en, zh, es]
+
+// A setting's value as the page shows it
+function settingText(item, v) {
+    if (item.c) {
+        const c = item.c.find(([x]) => x === v);
+        return c ? label(c.slice(1)) : String(v);
+    }
+    return String(item.f ? label(item.f(v)) : v);
+}
+
+function viewRadioSettings(main) {
+    const s = app.codeplug.settings;
+    // one group at a time, chosen in the page head
+    const seg = el('span', {class: 'sms-seg'},
+        ...GROUPS.map((g) => el('button', {class: settingsGroup === g.key ? 'on' : '', onclick: () => {
+            settingsGroup = g.key;
+            render();
+        }}, localText(g))));
+    main.append(pageHead(t('radioSettings'), s.valid ? seg : null));
+    if (!s.valid) {
+        main.append(el('div', {class: 'card empty'}, t('settingsInvalid')));
+        return;
+    }
+    const grid = el('div', {class: 'settings-page'});
+    const controls = [];
+
+    function control(item) {
+        const value = s.get(item.id);
+        if (item.language) { // a code: English or a language file in the radio (the Languages page)
+            return select(languageChoices(value), value, (v) => change(item, v));
+        }
+        if (item.c) {
+            return select(item.c.map(([v]) => [v, settingText(item, v)]), value, (v) => change(item, +v));
+        }
+        if (item.input || !item.f) {
+            const [lo, hi] = item.n;
+            return valueInput(value, (v) => change(item, v), intRange(lo, hi));
+        }
+        const [lo, hi] = item.n;
+        const options = [];
+        for (let v = lo; v <= hi; v++) {
+            options.push([v, settingText(item, v)]);
+        }
+        return select(options, value, (v) => change(item, +v));
+    }
+
+    function change(item, v) {
+        s.set(item.id, v);
+        refresh();
+    }
+
+    function refresh() { // what applies depends on other settings; the minimum brightness may have moved
+        for (const {item, row, box} of controls) {
+            const ok = s.applies(item);
+            row.classList.toggle('na', !ok);
+            box.replaceChildren(ok ? control(item) : el('span', {class: 'na-text'}, t('na')));
+            if (ok && item.id === 'txPower') { // the default power into every channel and both VFOs
+                box.append(button(t('applyToAll'), null, () => {
+                    const level = s.get('txPower') + 1;
+                    const label = POWER_LEVELS[level - 1];
+                    if (!confirm(`${t('applyToAllAsk')} ${label}?`)) {
+                        return;
+                    }
+                    app.codeplug.channels.forEach((ch) => (ch.power = level));
+                    app.codeplug.vfos.forEach((v) => (v.power = level));
+                    toast(`${t('applyToAllDone')} ${label}: ${app.codeplug.channels.length} ${t('channels')} + VFO A / B`);
+                }, 'ghost'));
+            }
+        }
+    }
+
+    for (const g of GROUPS.filter((x) => x.key === settingsGroup)) {
+        const rows = el('div', {class: 'set-rows'});
+        for (const item of g.items) {
+            const box = el('div', {class: 'set-control'});
+            const row = el('div', {class: 'set-row'}, el('label', {}, localText(item)), box);
+            controls.push({item, row, box});
+            rows.append(row);
+        }
+        grid.append(el('div', {class: 'card set-card'}, el('div', {class: 'card-head'}, el('h3', {}, localText(g))), rows));
+    }
+    main.append(el('div', {class: 'settings-scroll'}, grid));
+    refresh();
+}
+
+return {settingText, viewRadioSettings};
 })();
 
 // ---- js/ui/pages/satellites.js ----
@@ -11508,12 +12184,13 @@ const __ui_radio = (() => {
 const {Codeplug, CustomDataDamaged} = __codeplug_codeplug;
 const L = __codeplug_layout;
 const ODDB = __codeplug_oddb;
-const {DTMF_DURATIONS_SIZE, EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE, SETTINGS, SETTINGS_SIZE} = __codeplug_settings;
+const {DTMF_DURATIONS_SIZE, EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE, RadioSettings, SETTINGS, SETTINGS_SIZE} = __codeplug_settings;
 const SMS = __codeplug_sms;
 const {validateCodeplug, validationLines} = __codeplug_validate;
-const {t} = __i18n;
+const {localText, t} = __i18n;
 const {radioBaud, RadioLink, SPEED_MAX, SPEED_MIN, SPEED_SETTING_KEY} = __radio_link;
 const {$, dialog, el, progress, status, toast} = __ui_dom;
+const {settingText} = __ui_pages_radio_settings;
 const {fetchTles, loadTleCatalog, refreshOrbits, satAgeDays} = __ui_pages_satellites;
 const {app, beginTransfer, endTransfer, lastStored, markKept, noteStored, online, render, setConnected, settingsPart, showRadio, snapshot} = __ui_state;
 /* ---- the radio ---- */
@@ -11781,6 +12458,11 @@ async function writeRadio() {
         for (const [a, b] of ranges) {
             target.set(cp.img.subarray(a, b), a);
         }
+        if (!await askFileSettings(cp, target)) {
+            await app.link.closeScreen();
+            status('');
+            return;
+        }
         // what this write sends: the records as last stored (a Save file meanwhile stores them again), the settings as
         // the radio will have them; an edit made from here on stays marked
         const sending = lastStored() + '\n' + settingsPart(target);
@@ -11796,6 +12478,7 @@ async function writeRadio() {
         const sentBlocks = [...cp.pendingBlocks];
         const sentDeletes = [...cp.smsDeletes];
         const sent = () => {
+            cp.settings.fromFile = false; // answered
             cp.customRanges = cp.customRanges.filter((r) => !sentRanges.has(r));
             cp.smsDeletes = cp.smsDeletes.filter((m) => !sentDeletes.includes(m));
             for (const [type, entry] of sentBlocks) {
@@ -11864,6 +12547,32 @@ async function writeRadio() {
         progress(0, 0);
         endTransfer();
     }
+}
+
+// The settings of an opened file aren't sent by themselves: where they differ from the radio's (target, its image) the
+// user is asked, until a write of that file went through, and those picked go into target. false: the write is cancelled
+async function askFileSettings(cp, target) {
+    const radio = new RadioSettings(target);
+    const differ = cp.settings.fromFile ? cp.settings.fileDifferences(radio) : [];
+    if (differ.length) {
+        await app.link.speedDown(); // the radio leaves a faster speed by itself after 5 s without a request
+        const answer = await dialog(t('fileSettings'), el('div', {},
+            el('p', {}, t('fileSettingsAsk')),
+            el('div', {class: 'settings-diff'}, el('table', {class: 'grid'},
+                el('thead', {}, el('tr', {}, ['fileSettingsName', 'fileSettingsFile', 'fileSettingsRadio']
+                    .map((k) => el('th', {}, t(k))))),
+                el('tbody', {}, differ.map((d) => el('tr', {}, el('td', {}, localText(d.item)),
+                    el('td', {}, settingText(d.item, d.file)), el('td', {}, settingText(d.item, d.radio)))))))),
+        [[t('cancel'), null, 'ghost'], [t('fileSettingsKeep'), 'keep'], [t('fileSettingsWrite'), 'write', 'primary']]);
+        if (!answer) {
+            return false;
+        }
+        if (answer === 'write') {
+            differ.forEach((d) => radio.set(d.item.id, d.file));
+        }
+        await fixedSpeedUp();
+    }
+    return true;
 }
 
 // The changed custom data blocks into target, the radio's image: when its chain is broken where one needs a new place,
@@ -11946,6 +12655,7 @@ async function openFile(file) {
         return;
     }
     app.codeplug = new Codeplug(data.slice(head.length));
+    app.codeplug.settings.fromFile = true;
     app.selectedChannel = null;
     markKept('file');
     render();
@@ -12190,7 +12900,7 @@ const {t} = __i18n;
 const {button, check, el, field, iconButton, intRange, mhz, nameInput, pageHead, parseMhz, searchBox, select, valueInput} = __ui_dom;
 const {parseDegrees, showDegrees} = __ui_pages_aprs;
 const DL = __codeplug_dstar_lists;
-const {app, counts} = __ui_state;
+const {app, counts, radioSettings} = __ui_state;
 // A D-STAR channel's repeater (OpenDMR #592): the D-STAR settings' (General), or a place of the D-STAR repeaters list
 function dstarRepeaterOptions() {
     const d = app.codeplug.dstar;
@@ -12210,9 +12920,11 @@ function rxGroupName(number) {
 
 /* ---- the channel editor (channels and VFOs) ---- */
 
-// The radio's default power (Radio settings), null when its settings are not read
+// The default power (Radio settings) the radio has after a write, null when not known: the editor's settings are only
+// written when changed here, those of an opened file are not (OpenDMR #804)
 function defaultPower() {
-    return app.codeplug.settings.valid ? Math.min(app.codeplug.settings.get('txPower'), POWER_LEVELS.length - 1) + 1 : null;
+    const s = radioSettings();
+    return s?.valid ? Math.min(s.get('txPower'), POWER_LEVELS.length - 1) + 1 : null;
 }
 
 // The power of a channel or VFO: its own. 0 (written so before) follows the default power; a VFO shows it as its own,
@@ -13792,535 +14504,6 @@ function viewGeneral(main) {
 return {viewGeneral};
 })();
 
-// ---- js/codeplug/languages.js ----
-const __codeplug_languages = (() => {
-// The radio's interface languages and fonts (OpenDMR docs/i18n.en.md): language files (<code>.json) in 8 slots of
-// 16 KB, font files (cjk.bin) behind a directory sector, in the external flash below the codeplug window. Keep in step
-// with OpenDMR tools/text/langfile.py, tools/fonts/mkfont_pack.py, src/services/language.c, src/graphics/font_cjk.c.
-
-const {crc32} = __codeplug_oddb;
-const SECTOR = 4096;
-const LANGUAGE_ADDRESS = 0x280000;
-const SLOT_SIZE = 0x4000;
-const SLOTS = 8;
-const FONT_DIRECTORY = 0x2A0000;
-const FONT_ADDRESS = 0x2A1000;
-const FONT_END = 0x68C000; // OpenDMR font_cjk.h FONT_FLASH_END (0x630000 before the 24 px names)
-const FONTS_MAX = 16;
-const SLOT_MAGIC = 'DM32LANG';
-const HEADER_SIZE = 92;
-const FONT_MAGIC = 'DM32FNT1';
-const DIRECTORY_MAGIC = 'DM32FDIR';
-const SPEC = /%[-+ #0-9.*]*[a-zA-Z%]/g; // the format specifiers of a string
-const enc = new TextEncoder();
-
-// The languages the chosen folder brings (opendmr-languages), ticked unless the user unticks them
-const DEFAULT_TICKED = ['zh', 'es'];
-const NAMES = {en: 'English', zh: '中文', es: 'Español'};
-
-function fnv1a(name) {
-    let h = 0x811C9DC5;
-    for (const b of enc.encode(name)) {
-        h = Math.imul(h ^ b, 0x01000193) >>> 0;
-    }
-    return h >>> 0;
-}
-
-const ascii = (bytes) => String.fromCharCode(...bytes);
-const cstr = (bytes) => {
-    const end = bytes.indexOf(0);
-    return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end));
-};
-const u32 = (b, at) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
-const u16 = (b, at) => b[at] | (b[at + 1] << 8);
-function pad(data) { // to whole sectors, 0xFF after
-    const out = new Uint8Array(Math.ceil(data.length / SECTOR) * SECTOR).fill(0xFF);
-    out.set(data);
-    return out;
-}
-
-function field(text, size) {
-    const out = new Uint8Array(size);
-    out.set(enc.encode(text).subarray(0, size - 1));
-    return out;
-}
-
-// A language file: {doc, errors, warnings}; english: en.json's document, to check against when known
-function checkLanguage(doc, english = null) {
-    const errors = [];
-    const warnings = [];
-    if (doc?.format !== 1) {
-        errors.push('format must be 1');
-    }
-    for (const [key, max] of [['code', 7], ['name', 31], ['english_name', 23]]) {
-        if (typeof doc?.[key] !== 'string' || !doc[key]) {
-            errors.push(`${key} is missing`);
-        } else if (enc.encode(doc[key]).length > max) {
-            errors.push(`${key} is longer than ${max} bytes`);
-        }
-    }
-    if (typeof doc?.code === 'string' && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,3})?$/.test(doc.code)) {
-        errors.push(`code "${doc.code}" is not a language code`);
-    }
-    if (doc?.font !== undefined && (typeof doc.font !== 'string' || doc.font.length > 7)) {
-        errors.push('font must be a name of at most 7 characters');
-    }
-    const strings = doc?.strings;
-    if (!strings || typeof strings !== 'object' || !Object.keys(strings).length) {
-        errors.push('strings is missing');
-        return {errors, warnings};
-    }
-    for (const [key, value] of Object.entries(strings)) {
-        if (!/^TEXT_[A-Z0-9_]+$/.test(key)) {
-            errors.push(`${key}: not a TEXT_x name`);
-        } else if (typeof value !== 'string' || value.includes('\0')) {
-            errors.push(`${key}: not a string`);
-        }
-    }
-    if (errors.length) {
-        return {errors, warnings};
-    }
-    if (buildSlot(doc).length > SLOT_SIZE) {
-        errors.push(`more than a ${SLOT_SIZE} byte slot`);
-    }
-    if (english) {
-        const en = english.strings;
-        for (const [key, value] of Object.entries(strings)) {
-            if (!(key in en)) {
-                warnings.push(`${key}: not in English`);
-            } else if ((value.match(SPEC) ?? []).join() !== (en[key].match(SPEC) ?? []).join()) {
-                errors.push(`${key}: format ${(value.match(SPEC) ?? []).join(' ')} (English ${(en[key].match(SPEC) ?? []).join(' ')})`);
-            }
-        }
-        const missing = Object.keys(en).filter((k) => !(k in strings));
-        if (missing.length) {
-            warnings.push(`${missing.length} missing (shown in English)`);
-        }
-    } else {
-        // no reference: the radio checks each string's format against its English one too
-        for (const [key, value] of Object.entries(strings)) {
-            if (/%[^-+ #0-9.*a-zA-Z%]/.test(value)) {
-                warnings.push(`${key}: a % that is no format`);
-            }
-        }
-    }
-    return {errors, warnings};
-}
-
-// The 16 KB slot of a language file, as the radio reads it (language.c)
-function buildSlot(doc) {
-    const entries = Object.entries(doc.strings);
-    const blobs = entries.map(([, v]) => enc.encode(v));
-    const start = HEADER_SIZE + (6 * entries.length);
-    const length = start + blobs.reduce((n, b) => n + b.length + 1, 0);
-    const out = new Uint8Array(length);
-    out.set(enc.encode(SLOT_MAGIC), 0);
-    out.set(field(doc.code, 8), 16);
-    out.set(field(doc.name, 32), 24);
-    out.set(field(doc.english_name, 24), 56);
-    out.set(field(doc.font ?? '', 8), 80);
-    const v = new DataView(out.buffer);
-    v.setUint32(8, length, true);
-    v.setUint16(88, entries.length, true);
-    let at = start;
-    entries.forEach(([key], i) => {
-        v.setUint32(HEADER_SIZE + (i * 6), fnv1a(key), true);
-        v.setUint16(HEADER_SIZE + (i * 6) + 4, at, true);
-        out.set(blobs[i], at);
-        at += blobs[i].length + 1;
-    });
-    v.setUint32(12, crc32(out.subarray(16)), true);
-    return out;
-}
-
-// A slot's header as the radio has it, null: empty or not a language
-function parseSlotHeader(bytes, slot) {
-    if (ascii(bytes.subarray(0, 8)) !== SLOT_MAGIC) {
-        return null;
-    }
-    return {slot, length: u32(bytes, 8), crc: u32(bytes, 12), code: cstr(bytes.subarray(16, 24)),
-        name: cstr(bytes.subarray(24, 56)), englishName: cstr(bytes.subarray(56, 80)), font: cstr(bytes.subarray(80, 88)),
-        count: u16(bytes, 88)};
-}
-
-// A font file: {name, length, error}
-function checkFont(bytes) {
-    if (bytes.length < 64 || ascii(bytes.subarray(0, 8)) !== FONT_MAGIC) {
-        return {error: 'not a font file'};
-    }
-    if (u32(bytes, 8) !== bytes.length || crc32(bytes.subarray(64)) !== u32(bytes, 12)) {
-        return {error: 'damaged (length or CRC)'};
-    }
-    return {name: cstr(bytes.subarray(16, 24)), length: bytes.length};
-}
-
-function parseDirectory(bytes) {
-    if (!bytes || ascii(bytes.subarray(0, 8)) !== DIRECTORY_MAGIC) {
-        return [];
-    }
-    const out = [];
-    for (let i = 0; i < Math.min(bytes[8], FONTS_MAX); i++) {
-        const e = 12 + (i * 20);
-        out.push({name: cstr(bytes.subarray(e, e + 8)), address: u32(bytes, e + 8), length: u32(bytes, e + 12),
-            crc: u32(bytes, e + 16)});
-    }
-    return out;
-}
-
-function buildDirectory(fonts) {
-    const out = new Uint8Array(SECTOR).fill(0xFF);
-    out.set(enc.encode(DIRECTORY_MAGIC), 0);
-    out[8] = fonts.length;
-    out[9] = out[10] = out[11] = 0;
-    const v = new DataView(out.buffer);
-    fonts.forEach((f, i) => {
-        const e = 12 + (i * 20);
-        out.set(field(f.name, 9).subarray(0, 8), e);
-        v.setUint32(e + 8, f.address, true);
-        v.setUint32(e + 12, f.length, true);
-        v.setUint32(e + 16, f.crc, true);
-    });
-    return out;
-}
-
-// Where a font of length bytes goes among the others (sector aligned, first free gap), null: no room
-function placeFont(fonts, length) {
-    const size = pad(new Uint8Array(length)).length;
-    let address = FONT_ADDRESS;
-    for (const f of [...fonts].sort((a, b) => a.address - b.address)) {
-        if (address + size <= f.address) {
-            break;
-        }
-        address = Math.max(address, f.address + (Math.ceil(f.length / SECTOR) * SECTOR));
-    }
-    return (address + size <= FONT_END) ? address : null;
-}
-
-return {SECTOR, LANGUAGE_ADDRESS, SLOT_SIZE, SLOTS, FONT_DIRECTORY, FONT_ADDRESS, FONT_END, FONTS_MAX, DEFAULT_TICKED, NAMES, fnv1a, pad, checkLanguage, buildSlot, parseSlotHeader, checkFont, parseDirectory, buildDirectory, placeFont};
-})();
-
-// ---- js/ui/pages/languages.js ----
-const __ui_pages_languages = (() => {
-// The languages page: the radio's interface languages and fonts
-
-const LG = __codeplug_languages;
-const ODDB = __codeplug_oddb;
-const {t} = __i18n;
-const {icon} = __icons;
-const {$, button, check, el, iconButton, pageHead, pickFiles, progress, status, toast} = __ui_dom;
-const {app, linkFree, online, render, setConnected} = __ui_state;
-/* ---- the radio's interface languages and fonts (OpenDMR docs/i18n.md) ---- */
-
-// The files the user chose (the languages folder of opendmr-languages: zh.json, es.json, cjk.bin ..., or single files). {languages: [{file, doc, errors, warnings, ticked}], fonts: [{file, bytes, name, error}]}
-let langSet = null;
-let langBusy = false;
-
-function loadLangFiles(files) { // {file name: Uint8Array}
-    const english = files['en.json'] ? JSON.parse(new TextDecoder().decode(files['en.json'])) : null;
-    const set = {languages: [], fonts: []};
-    for (const [file, bytes] of Object.entries(files)) {
-        if (/\.json$/i.test(file) && file !== 'en.json') {
-            let doc = null;
-            let result;
-            try {
-                doc = JSON.parse(new TextDecoder().decode(bytes));
-                result = LG.checkLanguage(doc, english);
-            } catch (e) {
-                result = {errors: [e.message], warnings: []};
-            }
-            set.languages.push({file, doc, ...result,
-                ticked: !result.errors.length && LG.DEFAULT_TICKED.includes(doc?.code)});
-        } else if (/\.bin$/i.test(file)) {
-            set.fonts.push({file, bytes, ...LG.checkFont(bytes)});
-        }
-    }
-    set.languages.sort((a, b) => a.file.localeCompare(b.file));
-    return set;
-}
-
-async function pickLangFiles(fileList) {
-    const files = {};
-    for (const f of fileList) {
-        if (/\.(json|bin)$/i.test(f.name)) {
-            files[f.name] = new Uint8Array(await f.arrayBuffer());
-        }
-    }
-    langSet = loadLangFiles(files);
-    render();
-}
-
-async function readRadioLangs() {
-    const slots = [];
-    for (let i = 0; i < LG.SLOTS; i++) {
-        const h = await app.link.readLanguageArea(LG.LANGUAGE_ADDRESS + (i * LG.SLOT_SIZE), 92);
-        if (h === null) {
-            return null; // a firmware before language files
-        }
-        slots.push(LG.parseSlotHeader(h, i));
-    }
-    const dir = await app.link.readLanguageArea(LG.FONT_DIRECTORY, 12 + (LG.FONTS_MAX * 20));
-    return {slots, fonts: LG.parseDirectory(dir)};
-}
-
-async function refreshRadioLangs() {
-    if (!online() || langBusy || !linkFree()) {
-        return;
-    }
-    langBusy = true;
-    try {
-        app.radioLangs = await readRadioLangs();
-        if (app.radioLangs === null) {
-            app.radioLangs = {old: true, slots: [], fonts: []};
-        }
-    } catch (e) {
-        toast(t('error') + ': ' + e.message, 6000);
-    } finally {
-        langBusy = false;
-        render();
-    }
-}
-
-// The radio's languages for the settings page's list: English, the ones in the radio, the one set
-function languageChoices(current) {
-    const out = new Map([['en', 'English']]);
-    for (const s of app.radioLangs?.slots ?? []) {
-        if (s && !out.has(s.code)) {
-            out.set(s.code, s.name || s.englishName);
-        }
-    }
-    for (const [code, name] of Object.entries(LG.NAMES)) {
-        if (!out.has(code)) {
-            out.set(code, name);
-        }
-    }
-    if (!out.has(current)) {
-        out.set(current, current);
-    }
-    return [...out];
-}
-
-async function writeSectors(address, data, done, total) {
-    for (let at = 0; at < data.length; at += LG.SECTOR) {
-        await app.link.writeVerifiedSector((address + at) / LG.SECTOR, data.subarray(at, at + LG.SECTOR), (baud) => {
-            status(t('idRetrySlower').replace('{baud}', baud));
-        }, true);
-        done.n += 1;
-        progress(done.n, total);
-        status(`${t('langWriting')} ${Math.floor(100 * done.n / total)}% (${app.link.baud} baud)`);
-    }
-}
-
-async function writeLanguages() {
-    if (!online() || langBusy || !langSet || !linkFree()) {
-        return;
-    }
-    const chosen = langSet.languages.filter((l) => l.ticked && !l.errors.length);
-    if (!chosen.length) {
-        return;
-    }
-    langBusy = true;
-    let started = false;
-    $('btnRead').disabled = true;
-    $('btnWrite').disabled = true;
-    render();
-    try {
-        const now = await readRadioLangs(); // at 115200: long replies are not safe faster on some cables
-        if (now === null) {
-            throw new Error(t('langOldFirmware'));
-        }
-        // the fonts the chosen languages need, unless the radio has the same
-        let fonts = now.fonts;
-        const fontJobs = [];
-        const lacking = chosen.filter((l) => l.doc.font && !fonts.some((f) => f.name === l.doc.font) &&
-            !langSet.fonts.some((f) => f.name === l.doc.font && !f.error));
-        if (lacking.length && !window.confirm(lacking.map((l) => t('langFontAsk').replace('{lang}', l.doc.name)
-            .replaceAll('{font}', `${l.doc.font}.bin`)).join('\n'))) {
-            return;
-        }
-        for (const name of new Set(chosen.map((l) => l.doc.font).filter((f) => f))) {
-            const file = langSet.fonts.find((f) => f.name === name && !f.error);
-            const there = fonts.find((f) => f.name === name);
-            if (!file) {
-                continue;
-            }
-            if (!there || there.length !== file.bytes.length || there.crc !== ODDB.crc32(file.bytes)) {
-                fontJobs.push(file);
-            }
-        }
-        // the languages: into the slot of the same code, else an empty one; left when the radio has the same
-        const slots = [...now.slots];
-        const langJobs = [];
-        for (const l of chosen) {
-            const data = LG.buildSlot(l.doc);
-            const crc = new DataView(data.buffer).getUint32(12, true);
-            let slot = slots.findIndex((s) => s?.code === l.doc.code);
-            if (slot >= 0 && slots[slot].length === data.length && slots[slot].crc === crc) {
-                continue;
-            }
-            if (slot < 0) {
-                slot = slots.findIndex((s) => !s);
-            }
-            if (slot < 0) {
-                throw new Error(t('langNoSlot'));
-            }
-            slots[slot] = {code: l.doc.code};
-            langJobs.push({slot, data: LG.pad(data)});
-        }
-        const total = fontJobs.reduce((n, f) => n + (LG.pad(f.bytes).length / LG.SECTOR) + 2, 0) +
-            langJobs.reduce((n, j) => n + (j.data.length / LG.SECTOR), 0);
-        if (!total) {
-            toast(t('langUpToDate'));
-            return;
-        }
-        started = true;
-        const done = {n: 0};
-        await app.link.speedUp(0);
-        for (const f of fontJobs) {
-            // out of the directory while it is rewritten: the radio does not draw from half a font
-            fonts = fonts.filter((x) => x.name !== f.name);
-            await writeSectors(LG.FONT_DIRECTORY, LG.buildDirectory(fonts), done, total);
-            const address = LG.placeFont(fonts, f.bytes.length);
-            if (address === null) {
-                throw new Error(t('langNoRoom').replaceAll('{font}', f.name));
-            }
-            await writeSectors(address, LG.pad(f.bytes), done, total);
-            fonts = [...fonts, {name: f.name, address, length: f.bytes.length, crc: ODDB.crc32(f.bytes)}];
-            await writeSectors(LG.FONT_DIRECTORY, LG.buildDirectory(fonts), done, total);
-        }
-        for (const j of langJobs) {
-            // the header's sector last: cut half way, the slot is not used
-            const address = LG.LANGUAGE_ADDRESS + (j.slot * LG.SLOT_SIZE);
-            await writeSectors(address + LG.SECTOR, j.data.subarray(LG.SECTOR), done, total);
-            await writeSectors(address, j.data.subarray(0, LG.SECTOR), done, total);
-        }
-        await app.link.reloadLanguages();
-        status(t('langWritten'));
-        toast(t('langWritten'));
-    } catch (e) {
-        toast(t('error') + ': ' + e.message, 8000);
-        status(t('error'));
-    } finally {
-        progress(0, 0);
-        try {
-            if (started && online()) {
-                await app.link.speedDown();
-                await app.link.closeScreen();
-            }
-            if (online()) {
-                app.radioLangs = await readRadioLangs() ?? {old: true, slots: [], fonts: []};
-            }
-        } catch (e) {
-            // the port went away
-        }
-        langBusy = false;
-        setConnected(!!app.link?.connected);
-    }
-}
-
-async function deleteFromRadio(kind, what) {
-    if (!online() || langBusy || !linkFree() || !window.confirm(t('langDeleteAsk').replace('{name}', what))) {
-        return;
-    }
-    langBusy = true;
-    render();
-    try {
-        if (kind === 'language') {
-            const s = app.radioLangs.slots.find((x) => x?.code === what);
-            await app.link.writeVerifiedSector((LG.LANGUAGE_ADDRESS + (s.slot * LG.SLOT_SIZE)) / LG.SECTOR,
-                new Uint8Array(LG.SECTOR).fill(0xFF), null, true);
-        } else {
-            await app.link.writeVerifiedSector(LG.FONT_DIRECTORY / LG.SECTOR,
-                LG.buildDirectory(app.radioLangs.fonts.filter((f) => f.name !== what)), null, true);
-        }
-        await app.link.reloadLanguages();
-        await app.link.closeScreen();
-        app.radioLangs = await readRadioLangs();
-    } catch (e) {
-        toast(t('error') + ': ' + e.message, 6000);
-    } finally {
-        langBusy = false;
-        render();
-    }
-}
-
-function viewLanguages(main) {
-    if (!langSet) {
-        langSet = loadLangFiles({}); // the user chooses the languages folder of opendmr-languages
-    }
-    if (online() && !app.radioLangs && !langBusy && !app.busy) {
-        refreshRadioLangs();
-    }
-    const fontState = (name) => {
-        if (!name) {
-            return t('langNoFontNeeded');
-        }
-        if (app.radioLangs?.fonts.some((f) => f.name === name)) {
-            return `${t('langFont')} ${name}: ${t('langFontInRadio')}`;
-        }
-        return langSet.fonts.some((f) => f.name === name && !f.error) ? `${t('langFont')} ${name}: ${t('langFontWritten')}`
-            : `${t('langFont')} ${name}: ${t('langFontNotHere')}`;
-    };
-    // needs a font the radio does not have and none was chosen: written, it shows "??"
-    const fontLacking = (name) => !!name && !app.radioLangs?.fonts.some((f) => f.name === name) &&
-        !langSet.fonts.some((f) => f.name === name && !f.error);
-    const fontWarning = (doc) => (fontLacking(doc.font) ?
-        el('p', {class: 'id-warn'}, t('langFontAsk').replace('{lang}', doc.name).replaceAll('{font}', `${doc.font}.bin`)) : null);
-    const rows = langSet.languages.map((l) => el('div', {class: 'lang-row'},
-        check(l.doc ? `${l.doc.name} · ${l.doc.english_name} (${l.doc.code})` : l.file, l.ticked && !l.errors.length, (v) => {
-            l.ticked = v;
-            render();
-        }),
-        el('div', {class: 'muted'}, l.errors.length ? l.errors.slice(0, 3).join('; ') :
-            [`${Object.keys(l.doc.strings).length} ${t('langStrings')}`, fontState(l.doc.font), ...l.warnings.slice(0, 1)].join(' · ')),
-        (l.ticked && !l.errors.length) ? fontWarning(l.doc) : null));
-    for (const f of langSet.fonts.filter((x) => x.error)) {
-        rows.push(el('div', {class: 'lang-row'}, el('div', {}, f.file), el('div', {class: 'muted'}, f.error)));
-    }
-    const kb = (n) => `${Math.round(n / 1024)} KB`;
-    const used = (app.radioLangs?.fonts ?? []).reduce((n, f) => n + LG.pad(new Uint8Array(f.length)).length, 0);
-    const inRadio = app.radioLangs?.old ? el('p', {class: 'id-warn'}, t('langOldFirmware')) : app.radioLangs ? el('div', {},
-        el('div', {class: 'lang-row'}, el('div', {}, 'English'), el('div', {class: 'muted'}, t('langBuiltIn'))),
-        ...app.radioLangs.slots.filter((s) => s).map((s) => el('div', {class: 'lang-row'},
-            el('div', {}, `${s.name} · ${s.englishName} (${s.code})`,
-                iconButton('trash', t('delete'), () => deleteFromRadio('language', s.code), 'ghost')),
-            el('div', {class: 'muted'}, `${s.count} ${t('langStrings')}` + (s.font ? ` · ${fontState(s.font)}` : '')),
-            (s.font && !app.radioLangs.fonts.some((f) => f.name === s.font)) ?
-                el('p', {class: 'id-warn'}, t('langFontAsk').replace('{lang}', s.name).replaceAll('{font}', `${s.font}.bin`)) : null)),
-        ...app.radioLangs.fonts.map((f) => el('div', {class: 'lang-row'},
-            el('div', {}, `${t('langFont')} ${f.name}`, iconButton('trash', t('delete'), () => deleteFromRadio('font', f.name), 'ghost')),
-            el('div', {class: 'muted'}, kb(f.length)))),
-        el('p', {class: 'muted'}, `${t('langSpace')}: ${kb(used)} / ${kb(LG.FONT_END - LG.FONT_ADDRESS)}`))
-        : el('p', {class: 'muted'}, online() ? t('langReading') : t('idConnectFirst'));
-    main.append(pageHead(t('languages')),
-        el('div', {class: 'general-cards'},
-            el('div', {class: 'card form-card'},
-                el('h3', {class: 'card-title'}, t('langFiles')),
-                el('p', {class: 'muted'}, langSet.languages.length ? t('langIntro') : t('langNoFiles')),
-                rows.length ? el('div', {class: 'lang-list'}, rows) : null,
-                el('div', {class: 'id-sources'},
-                    button(t('langPickFolder'), 'open', () => pickFiles({folder: true}, pickLangFiles)),
-                    button(t('langPickFiles'), 'open', () => pickFiles({accept: '.json,.bin', multiple: true}, pickLangFiles),
-                        'ghost')),
-                el('div', {class: 'id-write'},
-                    el('button', {class: 'primary', disabled: !online() || langBusy ||
-                        !langSet.languages.some((l) => l.ticked && !l.errors.length) || app.radioLangs?.old,
-                    onclick: writeLanguages}, icon('upload'), t('langWrite')),
-                    online() ? null : el('span', {class: 'muted'}, t('idConnectFirst'))),
-                el('p', {class: 'muted id-hint'}, t('langHint'))),
-            el('div', {class: 'card form-card'},
-                el('h3', {class: 'card-title'}, t('langInRadio')),
-                inRadio,
-                online() ? button(t('langReadRadio'), 'download', () => {
-                    if (!langBusy && linkFree()) {
-                        app.radioLangs = null;
-                        refreshRadioLangs();
-                    }
-                }, 'ghost') : null)));
-}
-
-return {languageChoices, viewLanguages};
-})();
-
 // ---- js/ui/pages/lists.js ----
 const __ui_pages_lists = (() => {
 // The zones and TG lists pages: the list, the members, the candidates
@@ -14578,99 +14761,6 @@ function viewLockouts(main) {
 }
 
 return {lockedChannels, viewLockouts};
-})();
-
-// ---- js/ui/pages/radio_settings.js ----
-const __ui_pages_radio_settings = (() => {
-// The radio settings page: the radio's own menus
-
-const {POWER_LEVELS} = __codeplug_codeplug;
-const {GROUPS} = __codeplug_settings;
-const {localText, t} = __i18n;
-const {button, el, intRange, pageHead, select, toast, valueInput} = __ui_dom;
-const {languageChoices} = __ui_pages_languages;
-const {app, render} = __ui_state;
-/* ---- the radio's own settings (its menus) ---- */
-
-let settingsGroup = GROUPS[0].key; // the group the Radio settings page shows
-
-function viewRadioSettings(main) {
-    const s = app.codeplug.settings;
-    const label = (x) => (Array.isArray(x) ? localText({en: x[0], zh: x[1], es: x[2]}) : x); // [en, zh, es]
-    // one group at a time, chosen in the page head
-    const seg = el('span', {class: 'sms-seg'},
-        ...GROUPS.map((g) => el('button', {class: settingsGroup === g.key ? 'on' : '', onclick: () => {
-            settingsGroup = g.key;
-            render();
-        }}, localText(g))));
-    main.append(pageHead(t('radioSettings'), s.valid ? seg : null));
-    if (!s.valid) {
-        main.append(el('div', {class: 'card empty'}, t('settingsInvalid')));
-        return;
-    }
-    const grid = el('div', {class: 'settings-page'});
-    const controls = [];
-
-    function control(item) {
-        const value = s.get(item.id);
-        if (item.language) { // a code: English or a language file in the radio (the Languages page)
-            return select(languageChoices(value), value, (v) => change(item, v));
-        }
-        if (item.c) {
-            return select(item.c.map(([v, en, zh, es]) => [v, localText({en, zh, es})]), value, (v) => change(item, +v));
-        }
-        if (item.input || !item.f) {
-            const [lo, hi] = item.n;
-            return valueInput(value, (v) => change(item, v), intRange(lo, hi));
-        }
-        const [lo, hi] = item.n;
-        const options = [];
-        for (let v = lo; v <= hi; v++) {
-            options.push([v, label(item.f(v))]);
-        }
-        return select(options, value, (v) => change(item, +v));
-    }
-
-    function change(item, v) {
-        s.set(item.id, v);
-        refresh();
-    }
-
-    function refresh() { // what applies depends on other settings; the minimum brightness may have moved
-        for (const {item, row, box} of controls) {
-            const ok = s.applies(item);
-            row.classList.toggle('na', !ok);
-            box.replaceChildren(ok ? control(item) : el('span', {class: 'na-text'}, t('na')));
-            if (ok && item.id === 'txPower') { // the default power into every channel and both VFOs
-                box.append(button(t('applyToAll'), null, () => {
-                    const level = s.get('txPower') + 1;
-                    const label = POWER_LEVELS[level - 1];
-                    if (!confirm(`${t('applyToAllAsk')} ${label}?`)) {
-                        return;
-                    }
-                    app.codeplug.channels.forEach((ch) => (ch.power = level));
-                    app.codeplug.vfos.forEach((v) => (v.power = level));
-                    toast(`${t('applyToAllDone')} ${label}: ${app.codeplug.channels.length} ${t('channels')} + VFO A / B`);
-                }, 'ghost'));
-            }
-        }
-    }
-
-    for (const g of GROUPS.filter((x) => x.key === settingsGroup)) {
-        const rows = el('div', {class: 'set-rows'});
-        for (const item of g.items) {
-            const box = el('div', {class: 'set-control'});
-            const row = el('div', {class: 'set-row'}, el('label', {}, localText(item)), box);
-            controls.push({item, row, box});
-            rows.append(row);
-        }
-        grid.append(el('div', {class: 'card set-card'}, el('div', {class: 'card-head'}, el('h3', {}, localText(g))), rows));
-    }
-    main.append(el('div', {class: 'settings-scroll'}, grid));
-    refresh();
-}
-
-return {viewRadioSettings};
 })();
 
 // ---- js/ui/pages/sms.js ----
@@ -15737,14 +15827,22 @@ function counts() {
     $('countSms').textContent = app.codeplug.sms.inbox.length || '';
 }
 
+let shownTab = null;
+
 function render() {
     counts();
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === app.tab));
     const main = $('content');
+    // the same page drawn again (a value picked) stays where it was scrolled to
+    const scrolled = (shownTab === app.tab) ? (main.querySelector('.general-cards')?.scrollTop ?? 0) : 0;
+    shownTab = app.tab;
     main.replaceChildren();
     ({channels: viewChannels, zones: viewZones, contacts: viewContacts, rxGroups: viewRxGroups, vfo: viewVfo,
         general: viewGeneral, radioSettings: viewRadioSettings, satellites: viewSatellites, dmrIds: viewDmrIds,
         lockouts: viewLockouts, sms: viewSms, sstv: viewSstv, aprs: viewAprs, debug: viewDebug, themes: viewThemes, languages: viewLanguages, flasher: flasherView.view})[app.tab](main);
+    if (scrolled) {
+        main.querySelector('.general-cards').scrollTop = scrolled;
+    }
     checkUnsaved();
 }
 
