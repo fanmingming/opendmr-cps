@@ -95,7 +95,8 @@ export const GROUPS = [
     ]},
     {key: 'sound', en: 'Sound', zh: '声音', es: 'Sonido', items: [
         {id: 'prompt', en: 'Prompt', zh: '提示', es: 'Avisos', o: 95, s: 1, c: [[0, 'Silent', '静音', 'Silencio'], [1, 'Beep', '提示音', 'Pitido'], [2, 'No keys', '无按键音', 'Sin teclas']]},
-        {id: 'timeoutBeep', en: 'Timeout beep', zh: '超时提示', es: 'Aviso de fin de tiempo', o: 67, s: 1, n: [0, 4],
+        // Not in 0.13.4 and newer: the beep went out on the air (OpenDMR #822)
+        {id: 'timeoutBeep', en: 'Timeout beep (to 0.13.3)', zh: '超时提示（0.13.3 及以前）', es: 'Aviso de fin de tiempo (hasta 0.13.3)', o: 67, s: 1, n: [0, 4],
             f: (v) => (v ? `${v * 5}s` : ['N/A', '无', 'N/D']), when: (g) => g('prompt') !== 0},
         {id: 'beepVolume', en: 'Beep volume', zh: '提示音量', es: 'Volumen de avisos', o: 68, s: 1, n: [0, 10], f: db3, when: (g) => g('prompt') !== 0},
         {id: 'dmrBeep', en: 'DMR beep', zh: 'DMR提示音', es: 'Aviso DMR', o: 13, s: 1, b: [0, 3],
