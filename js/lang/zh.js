@@ -351,7 +351,7 @@ export const LANG = {
         dstarModule: '模块',
         dstarMessage: '短消息（20 字符）',
         tonesTitle: '提示音',
-        tonesIntro: '自定义提示音：每个音符写成 频率Hz/时长ms，用逗号分开（0 Hz 是停顿），最多 16 个音符，100-3500 Hz，10-5000 ms。留空：用电台内置的提示音。讲话许可音在数字模式（DMR、P25、NXDN、YSF、D-STAR、M17）按下 PTT、开始发射前响；留空就不响（DMR 仍按它的发射开始提示音选项）。开机音要打开开机画面选项才响。',
+        tonesIntro: '自定义提示音：每个音符写成 频率Hz/时长ms，用逗号分开（0 Hz 是停顿），最多 16 个音符，100-3500 Hz，10-5000 ms。留空：用电台内置的提示音。讲话许可音在数字模式（DMR、P25、NXDN、YSF、D-STAR、M17）按下 PTT、开始发射前响；留空就不响（DMR 仍按它的发射开始提示音选项）。FM 要在电台的「FM发射音 → 本机开始音」里选「自定义」才响。开机音要打开开机画面选项才响。',
         toneBoot: '开机音',
         toneTalkPermit: '讲话许可音',
         toneLowBattery: '低电量提示音',
