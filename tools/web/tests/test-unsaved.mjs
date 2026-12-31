@@ -85,7 +85,7 @@ function press(label) { // a button of the dialog open
 const {Codeplug, CustomDataDamaged, newAprsConfig} = await import('../../../js/codeplug/codeplug.js');
 const L = await import('../../../js/codeplug/layout.js');
 const CSV = await import('../../../js/codeplug/csv.js');
-const {SETTINGS} = await import('../../../js/codeplug/settings.js');
+const {EXTRA_OPTIONS, SETTINGS} = await import('../../../js/codeplug/settings.js');
 const {setLanguage, t} = await import('../../../js/i18n.js');
 const {app, checkUnsaved, markKept, showUnsaved, snapshot} = await import('../../../js/ui/state.js');
 const {openFile, saveFile} = await import('../../../js/ui/files.js');
@@ -311,7 +311,13 @@ app.link = {connected: true, suspended: false, baud: 115200, crcs: false,
         if (fail) {
             throw new Error('cable');
         }
+        const own = flash.slice(0x6100, 0x6160); // PIN, extra options, frequency calibration: kept by the firmware
         flash.set(data, s * L.SECTOR);
+        flash.set(own, 0x6100);
+    },
+    textCommand: async (line) => {
+        const [, at, hex] = /^flash write 0x([0-9a-f]+) ([0-9a-f]+)$/.exec(line);
+        flash.set(hex.match(/../g).map((v) => parseInt(v, 16)), parseInt(at, 16));
     }};
 
 app.codeplug.channels[0].name = 'Unsaved';
@@ -576,6 +582,47 @@ async function writeAnswered(label) {
     await openFile(blob);
     await writeRadio();
     assert.equal(dialogs.length, asked, 'the same settings: not asked');
+}
+
+{ // settings changed here in an opened file: only those reach the radio, its other options and settings stay as they
+    // are (the file's battery calibration went along with any setting changed), and the other differences are asked about
+    const magic = [0x4F, 0x50, 0x54, 0x31]; // "OPT1"
+    const old = new Codeplug(flash.slice()); // the file, saved before the radio's menus changed some
+    old.img.set([...magic, ...new Array(12).fill(0)], EXTRA_OPTIONS);
+    const eco = old.settings.get('eco');
+    flash.set([...magic, 0x10, 0, 90, 0, 3, 0, 0x13, 0x8D, 1, 0, 0, 0], EXTRA_OPTIONS); // Hide freq All, threshold, theme...
+    const radio = new Codeplug(flash.slice()).settings;
+    radio.set('battCal', 7);
+    radio.set('eco', (eco + 1) % 6);
+    flash.set(radio.img);
+    flash[SETTINGS + 4] ^= 0xFF; // no setting of the page
+    const before = flash.slice();
+    await openFile(new Blob([new TextEncoder().encode('OPENDMR-CPS 1\n'), old.img]));
+    app.codeplug.settings.set('standbyLed', 1);
+    app.codeplug.settings.set('scanDelay', 7);
+    await writeAnswered(t('fileSettingsKeep')); // eco differs
+    const now = new Codeplug(flash.slice()).settings;
+    assert.deepEqual([now.get('standbyLed'), now.get('scanDelay')], [1, 7], 'changed here: written');
+    assert.deepEqual([now.get('eco'), now.get('battCal')], [(eco + 1) % 6, 7], "the radio's own kept");
+    now.set('standbyLed', 0);
+    assert.deepEqual(now.img.slice(EXTRA_OPTIONS, EXTRA_OPTIONS + 16), before.slice(EXTRA_OPTIONS, EXTRA_OPTIONS + 16),
+        'the other options stay');
+    assert.equal(flash[SETTINGS + 4], before[SETTINGS + 4], 'the other bytes stay');
+    marks(true, false, 'sent; not saved to the file');
+}
+
+{ // a radio without the options block yet: the file's goes as a whole
+    const file = new Codeplug(flash.slice());
+    flash.fill(0xFF, EXTRA_OPTIONS, EXTRA_OPTIONS + 16);
+    await openFile(new Blob([new TextEncoder().encode('OPENDMR-CPS 1\n'), file.img]));
+    app.codeplug.settings.set('standbyLed', 1);
+    await writeRadio();
+    assert.deepEqual(flash.slice(EXTRA_OPTIONS, EXTRA_OPTIONS + 16),
+        app.codeplug.img.slice(EXTRA_OPTIONS, EXTRA_OPTIONS + 16));
+    app.codeplug.settings.set('standbyLed', 0); // an option alone: no sector to write
+    await writeRadio();
+    assert.equal(new Codeplug(flash.slice()).settings.get('standbyLed'), 0);
+    marks(true, false, 'sent');
 }
 
 { // a channel added here, written and saved, the file opened again: Write radio has nothing to send
