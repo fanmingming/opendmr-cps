@@ -26,9 +26,9 @@ back = roundTrip({...nx, nxdn96: false});
 assert.equal(back.nxdn96, false);
 assert.equal(back.raw[50] & 0x02, 0);
 
-// another mode: the bit cleared, the P25 trunk bit unaffected
+// another mode: the bit kept for NXDN (as the firmware does), beside the P25 trunk bit
 back = roundTrip({...nx, mode: 'P25', nxdn96: true, p25Trunk: true});
-assert.equal(back.raw[50] & 0x03, 0x01);
+assert.equal(back.raw[50] & 0x03, 0x03);
 
 // CSV: exported as 96 / 48, imported back; an older file without the column gives NXDN48
 const src = new Codeplug();
