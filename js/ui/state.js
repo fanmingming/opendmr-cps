@@ -136,6 +136,7 @@ export function setConnected(on) {
 const NOT_DATA = new Set(['img', 'settings', 'customRanges', 'pendingBlocks', 'smsDeletes', 'raw', 'row', 'catalog']);
 const SETTINGS_RANGES = [[SETTINGS, SETTINGS_SIZE], [EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE],
     [L.DTMF_DURATIONS, DTMF_DURATIONS_SIZE]];
+const SETTINGS_END = Math.max(...SETTINGS_RANGES.map(([a, n]) => a + n));
 const hex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
 
 export function dataPart(cp) {
@@ -166,19 +167,19 @@ export function snapshot(cp) {
 // The settings as a write leaves them on the radio (radio.js writeRadio()): the editor's where changed here, else the
 // radio's own as last read or written
 function radioSettingsPart(cp) {
-    const s = cp.settings;
-    const sent = [s.dirty && s.valid, s.extraDirty && s.extraValid, s.dtmfDirty]; // as SETTINGS_RANGES
-    const radio = app.radioImage ?? cp.img;
-    return SETTINGS_RANGES.map(([a, n], i) => hex((sent[i] ? cp.img : radio).subarray(a, a + n))).join(' ');
+    const radio = (app.radioImage ?? cp.img).slice(0, SETTINGS_END);
+    cp.settings.applyChanges(radio);
+    return settingsPart(radio);
 }
 
-// The same as RadioSettings, null when not known: a file opened, the radio not read yet
-export function radioSettings() {
+// The same for one setting, null when not known: a file opened, the radio not read yet
+export function radioSetting(id) {
     const s = app.codeplug.settings;
-    if (s.dirty && s.valid) {
-        return s;
+    if (s.valid && s.changed.has(id)) {
+        return s.get(id);
     }
-    return app.radioImage ? new RadioSettings(app.radioImage) : null;
+    const radio = app.radioImage ? new RadioSettings(app.radioImage) : null;
+    return radio?.valid ? radio.get(id) : null;
 }
 
 // The records as last put in the image (storeCodeplug(): Save file, Export CSV, Write radio): what a write sends
