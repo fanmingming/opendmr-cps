@@ -26,9 +26,9 @@ back = roundTrip({...ysf, ysfVw: false});
 assert.equal(back.ysfVw, false);
 assert.equal(back.raw[50] & 0x04, 0);
 
-// another mode: the bit cleared, NXDN96 beside it unaffected
+// another mode: the bit kept for YSF (as the firmware does), beside NXDN96
 back = roundTrip({...ysf, mode: 'NXDN', ysfVw: true, nxdn96: true});
-assert.equal(back.raw[50] & 0x06, 0x02);
+assert.equal(back.raw[50] & 0x06, 0x06);
 
 // CSV: exported as VW / DN, imported back; an older file without the column gives DN
 const src = new Codeplug();
