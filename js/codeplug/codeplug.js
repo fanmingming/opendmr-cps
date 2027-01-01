@@ -333,6 +333,25 @@ function writeAprsConfig(c) {
     return r;
 }
 
+// The values of a mode in the bytes the modes share: 42 (a tag) and 44
+function modeCodes(raw, mode) {
+    return {
+        colourCode: (mode === 'P25' || mode === 'NXDN' || mode === 'M17' || mode === 'YSF' || mode === 'D-STAR' ||
+            mode === 'TETRA') ? 1 :
+            (raw[44] & 0x0F),
+        ran: (raw[44] <= NXDN_RAN_MAX) ? raw[44] : NXDN_RAN_DEFAULT,
+        can: (raw[44] <= M17_CAN_MAX) ? raw[44] : 0,
+        dgid: (raw[42] === YSF_DGID_TAG && raw[44] <= YSF_DGID_MAX) ? raw[44] : 0,
+        dstarRepeater: raw[42] === DSTAR_TAG && (raw[44] & 1) !== 0, // via a repeater or hotspot
+        dstarRepeaterNumber: raw[42] === DSTAR_TAG ? ((raw[44] >> 1) & 0x3F) : 0, // 0 the settings', else of the list
+        nac: ((raw[42] & 0xF0) === 0xA0) ? (((raw[42] & 0x0F) << 8) | raw[44]) : P25_NAC_DEFAULT,
+    };
+}
+
+// Which of them a mode has (another mode: the colour code)
+const MODE_CODES = {'P25': ['nac'], 'NXDN': ['ran'], 'M17': ['can'], 'YSF': ['dgid'],
+    'D-STAR': ['dstarRepeater', 'dstarRepeaterNumber']};
+
 export class Codeplug {
     constructor(img) {
         this.img = img ?? Codeplug.blankImage();
@@ -534,15 +553,7 @@ export class Codeplug {
             txTone: toneFromCodeplug(u16(raw, 34)),
             power: raw[25],          // 0: the radio's setting, 1 - 10: POWER_LEVELS[power - 1]
             tot: raw[27] * 15,       // s, 0: off
-            colourCode: (mode === 'P25' || mode === 'NXDN' || mode === 'M17' || mode === 'YSF' || mode === 'D-STAR' ||
-                mode === 'TETRA') ? 1 :
-                (raw[44] & 0x0F),
-            ran: (raw[44] <= NXDN_RAN_MAX) ? raw[44] : NXDN_RAN_DEFAULT,
-            can: (raw[44] <= M17_CAN_MAX) ? raw[44] : 0,
-            dgid: (raw[42] === YSF_DGID_TAG && raw[44] <= YSF_DGID_MAX) ? raw[44] : 0,
-            dstarRepeater: raw[42] === DSTAR_TAG && (raw[44] & 1) !== 0, // via a repeater or hotspot
-            dstarRepeaterNumber: raw[42] === DSTAR_TAG ? ((raw[44] >> 1) & 0x3F) : 0, // 0 the settings', else of the list
-            nac: ((raw[42] & 0xF0) === 0xA0) ? (((raw[42] & 0x0F) << 8) | raw[44]) : P25_NAC_DEFAULT,
+            ...modeCodes(raw, mode),
             timeslot: (raw[49] & FLAG2_TS2) ? 2 : 1,
             contact: u16(raw, 46),   // contact index, 0: none
             rxGroup: raw[43],        // RX group list number, 0: none
@@ -584,27 +595,32 @@ export class Codeplug {
         setU16(raw, 34, toneToCodeplug(ch.txTone));
         raw[25] = ch.power;
         raw[27] = Math.min(255, Math.round(ch.tot / 15));
-        if (ch.mode === 'P25') {
-            raw[44] = ch.nac & 0xFF;
-            raw[42] = 0xA0 | ((ch.nac >> 8) & 0x0F);
-        } else if (ch.mode === 'NXDN') {
-            raw[44] = Math.min(Math.max(ch.ran, 0), NXDN_RAN_MAX);
-        } else if (ch.mode === 'M17') {
-            raw[44] = Math.min(Math.max(ch.can ?? 0, 0), M17_CAN_MAX);
-        } else if (ch.mode === 'YSF') {
-            raw[44] = (ch.dgid >= 0 && ch.dgid <= YSF_DGID_MAX) ? ch.dgid : 0; // as codeplug_set_ysf_dgid()
-            raw[42] = YSF_DGID_TAG;
-        } else if (ch.mode === 'D-STAR') {
-            const number = Math.min(Math.max(ch.dstarRepeaterNumber || 0, 0), DL.REPEATERS_MAX);
-            raw[44] = (number << 1) | (ch.dstarRepeater ? 1 : 0); // as codeplug_set_dstar_via_repeater()
-            raw[42] = DSTAR_TAG;
-        } else {
-            raw[44] = ch.colourCode & 0x0F;
+        // the bytes the modes share: left as they are unless this mode's value was changed. A VFO keeps another mode's
+        // there when its mode changes, as the firmware does (a DMR VFO's 0x93: colour code 3 and the NAC 0x293)
+        const had = modeCodes(raw, ch.mode);
+        if ((MODE_CODES[ch.mode] ?? ['colourCode']).some((k) => (ch[k] ?? had[k]) !== had[k])) {
+            if (ch.mode === 'P25') {
+                raw[44] = ch.nac & 0xFF;
+                raw[42] = 0xA0 | ((ch.nac >> 8) & 0x0F);
+            } else if (ch.mode === 'NXDN') {
+                raw[44] = Math.min(Math.max(ch.ran, 0), NXDN_RAN_MAX);
+            } else if (ch.mode === 'M17') {
+                raw[44] = Math.min(Math.max(ch.can ?? 0, 0), M17_CAN_MAX);
+            } else if (ch.mode === 'YSF') {
+                raw[44] = (ch.dgid >= 0 && ch.dgid <= YSF_DGID_MAX) ? ch.dgid : 0; // as codeplug_set_ysf_dgid()
+                raw[42] = YSF_DGID_TAG;
+            } else if (ch.mode === 'D-STAR') {
+                const number = Math.min(Math.max(ch.dstarRepeaterNumber || 0, 0), DL.REPEATERS_MAX);
+                raw[44] = (number << 1) | (ch.dstarRepeater ? 1 : 0); // as codeplug_set_dstar_via_repeater()
+                raw[42] = DSTAR_TAG;
+            } else {
+                raw[44] = ch.colourCode & 0x0F;
+            }
         }
         raw[49] = (raw[49] & ~FLAG2_TS2) | ((ch.timeslot === 2) ? FLAG2_TS2 : 0);
         raw[50] = (raw[50] & ~(FLAG3_P25_TRUNK | FLAG3_NXDN96 | FLAG3_YSF_VW)) |
-            ((ch.mode === 'P25' && ch.p25Trunk) ? FLAG3_P25_TRUNK : 0) | ((ch.mode === 'NXDN' && ch.nxdn96) ? FLAG3_NXDN96 : 0) |
-            ((ch.mode === 'YSF' && ch.ysfVw) ? FLAG3_YSF_VW : 0);
+            (ch.p25Trunk ? FLAG3_P25_TRUNK : 0) | (ch.nxdn96 ? FLAG3_NXDN96 : 0) |
+            (ch.ysfVw ? FLAG3_YSF_VW : 0); // each read in its own mode only, kept in the others as the firmware does
         setU16(raw, 46, ch.contact);
         raw[43] = ch.rxGroup;
         raw[45] = ch.aprs;

@@ -105,7 +105,7 @@ export const GROUPS = [
             c: [[0, 'None', '无', 'Ninguno'], [1, 'Carrier', '载波', 'Portadora'], [2, 'Talker', '呼叫', 'Llamante'], [3, 'Both', '两者', 'Ambos']], when: (g) => g('prompt') !== 0},
         {id: 'talkerBeep', en: 'Talker beep', zh: '呼叫提示音', es: 'Aviso de llamante', o: 13, s: 1, b: [4, 1],
             c: [[0, 'End only', '仅结束', 'Solo fin'], [1, 'Both', '两者', 'Ambos']], when: (g) => (g('prompt') !== 0) && ((g('rxBeep') & 2) !== 0)},
-        {id: 'micDmr', en: 'Digital mic', zh: '数字话筒', es: 'Micro DMR', o: 69, s: 1, n: [0, 20], f: (v) => `${v}dB`},
+        {id: 'micDmr', en: 'Digital TX level', zh: '数字发射音量', es: 'Micro DMR', o: 69, s: 1, n: [0, 20], f: (v) => `${v}dB`},
         {id: 'micFm', en: 'FM mic', zh: 'FM话筒', es: 'Micro FM', o: 70, s: 1, n: [0, 31], f: (v) => String(v)},
         {id: 'voxThreshold', en: 'VOX threshold', zh: '声控门限', es: 'Umbral VOX', o: 93, s: 1, n: [0, 13], f: (v) => (v ? String(v) : ['Off', '关', 'Desactivado'])},
         {id: 'voxTail', en: 'VOX tail', zh: '声控拖尾', es: 'Retardo VOX', o: 94, s: 1, n: [1, 10], f: (v) => `${(v / 2).toFixed(1)}s`,
@@ -157,9 +157,7 @@ const BY_ID = new Map(GROUPS.flatMap((g) => g.items).map((i) => [i.id, i]));
 export class RadioSettings {
     constructor(img) {
         this.img = img;
-        this.dirty = false;
-        this.dtmfDirty = false; // the DTMF timing (written on its own: not in the settings)
-        this.extraDirty = false; // OpenDMR's extra options block (written on its own)
+        this.changed = new Set(); // the ids of the items set here: a write sends these only (applyChanges())
         this.languageDirty = false;
         this.fromFile = false; // of an opened file: a write asks whether they go to the radio
         const item = BY_ID.get('language');
@@ -218,7 +216,7 @@ export class RadioSettings {
             const v = String(value);
             this.language = v;
             this.languageDirty = true;
-            this.dirty = true;
+            this.changed.add(id);
             // bit 19 follows Chinese for backwards compatibility (src/services/language.c:81)
             const item = BY_ID.get(id);
             const [shift, mask] = item.b;
@@ -243,6 +241,7 @@ export class RadioSettings {
             v += 0x100;
         }
         this.setField(item, v);
+        this.changed.add(id);
         // the minimum brightness stays below both others (menus.c)
         if (['brightDay', 'brightNight'].includes(id)) {
             const lowest = Math.min(this.get('brightDay'), this.get('brightNight'));
@@ -250,19 +249,32 @@ export class RadioSettings {
                 this.setField(BY_ID.get('brightOff'), Math.max(0, lowest - 1));
             }
         }
-        if (item.at === EXTRA_OPTIONS) {
-            this.extraDirty = true;
-            return;
-        }
         if (item.at === DTMF_DURATIONS) {
             // all five as shown (a value out of range is written as the firmware takes it)
             for (const other of GROUPS.find((g) => g.key === 'dtmf').items) {
                 this.setField(other, this.get(other.id));
             }
-            this.dtmfDirty = true;
-            return;
         }
-        this.dirty = true;
+    }
+
+    // The items changed here into img, the radio's image: the rest of its settings stays the radio's own, also what this
+    // editor doesn't show and what is of that radio alone (its battery calibration). A block the radio doesn't have yet goes as a whole
+    applyChanges(img) {
+        const radio = new RadioSettings(img);
+        const settings = {valid: this.valid, onRadio: radio.valid, at: SETTINGS, size: SETTINGS_SIZE};
+        const extra = {valid: this.extraValid, onRadio: radio.extraValid, at: EXTRA_OPTIONS, size: EXTRA_OPTIONS_SIZE};
+        for (const id of this.changed) {
+            const at = BY_ID.get(id).at ?? SETTINGS;
+            const block = (at === SETTINGS) ? settings : (at === EXTRA_OPTIONS) ? extra : null; // null: the DTMF timing
+            if (block && !block.valid) {
+                continue;
+            }
+            if (block && !block.onRadio) {
+                img.set(this.img.subarray(block.at, block.at + block.size), block.at);
+                continue;
+            }
+            radio.set(id, this.get(id));
+        }
     }
 
     applies(item) {

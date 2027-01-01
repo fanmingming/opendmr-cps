@@ -402,6 +402,20 @@ export class RadioLink {
         }
     }
 
+    // A line of the radio's command line (OpenDMR docs/cli.md, firmware of 2026-12-04 and later) that answers "ok"
+    async textCommand(line) {
+        const text = new TextEncoder().encode(line);
+        await this.send([0x44, 0x74, text.length >> 8, text.length & 0xFF, ...text]);
+        const head = await this.receive(4);
+        if (head[0] !== 0x44 || head[1] !== 0x74) {
+            throw new Error('bad reply');
+        }
+        const reply = new TextDecoder().decode(await this.receive((head[2] << 8) | head[3], false)).trim();
+        if (reply !== 'ok') {
+            throw new Error(`${line.split(' ').slice(0, 2).join(' ')}: ${reply}`);
+        }
+    }
+
     // One 4 KB sector of the window; raw: a raw sector of the language area (sector = raw address / 4096)
     async writeSector(sector, data, raw = false) {
         if (!raw && IGNORED_SECTORS.includes(sector)) {

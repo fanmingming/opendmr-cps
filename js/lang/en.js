@@ -351,7 +351,7 @@ export const LANG = {
         dstarModule: 'Module',
         dstarMessage: 'Message (20 characters)',
         tonesTitle: 'Tones',
-        tonesIntro: 'Your own beeps: notes as Hz/ms separated by commas (0 Hz is a pause), up to 16 notes, 100-3500 Hz, 10-5000 ms. Empty: the built-in tone of the radio. The talk permit tone plays when PTT is pressed in a digital mode (DMR, P25, NXDN, YSF, D-STAR, M17), before the radio transmits; empty: none (DMR keeps its start beep option). The boot tone plays with the boot screen option on.',
+        tonesIntro: 'Your own beeps: notes as Hz/ms separated by commas (0 Hz is a pause), up to 16 notes, 100-3500 Hz, 10-5000 ms. Empty: the built-in tone of the radio. The talk permit tone plays when PTT is pressed in a digital mode (DMR, P25, NXDN, YSF, D-STAR, M17), before the radio transmits; empty: none (DMR keeps its start beep option). On FM it plays with FM Tx tones > Local start on Custom in the radio. The boot tone plays with the boot screen option on.',
         toneBoot: 'Boot tone',
         toneTalkPermit: 'Talk permit tone',
         toneLowBattery: 'Low battery tone',

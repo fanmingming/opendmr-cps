@@ -105,7 +105,7 @@ app.radioImage[SETTINGS + 66] = 9;
 assert.equal(shownB(), '10', "the radio's default, not the file's");
 app.codeplug.settings.set('txPower', 8);
 assert.equal(shownB(), '9', 'changed here: written, so shown');
-app.codeplug.settings.dirty = false;
+app.codeplug.settings.changed.clear();
 
 app.radioImage = null; // a file opened, no radio read: the default is not known
 app.selectedVfo = 1;
