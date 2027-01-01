@@ -1162,7 +1162,7 @@ const GROUPS = [
             c: [[0, 'None', '无', 'Ninguno'], [1, 'Carrier', '载波', 'Portadora'], [2, 'Talker', '呼叫', 'Llamante'], [3, 'Both', '两者', 'Ambos']], when: (g) => g('prompt') !== 0},
         {id: 'talkerBeep', en: 'Talker beep', zh: '呼叫提示音', es: 'Aviso de llamante', o: 13, s: 1, b: [4, 1],
             c: [[0, 'End only', '仅结束', 'Solo fin'], [1, 'Both', '两者', 'Ambos']], when: (g) => (g('prompt') !== 0) && ((g('rxBeep') & 2) !== 0)},
-        {id: 'micDmr', en: 'Digital mic', zh: '数字话筒', es: 'Micro DMR', o: 69, s: 1, n: [0, 20], f: (v) => `${v}dB`},
+        {id: 'micDmr', en: 'Digital TX level', zh: '数字发射音量', es: 'Micro DMR', o: 69, s: 1, n: [0, 20], f: (v) => `${v}dB`},
         {id: 'micFm', en: 'FM mic', zh: 'FM话筒', es: 'Micro FM', o: 70, s: 1, n: [0, 31], f: (v) => String(v)},
         {id: 'voxThreshold', en: 'VOX threshold', zh: '声控门限', es: 'Umbral VOX', o: 93, s: 1, n: [0, 13], f: (v) => (v ? String(v) : ['Off', '关', 'Desactivado'])},
         {id: 'voxTail', en: 'VOX tail', zh: '声控拖尾', es: 'Retardo VOX', o: 94, s: 1, n: [1, 10], f: (v) => `${(v / 2).toFixed(1)}s`,
@@ -1214,9 +1214,7 @@ const BY_ID = new Map(GROUPS.flatMap((g) => g.items).map((i) => [i.id, i]));
 class RadioSettings {
     constructor(img) {
         this.img = img;
-        this.dirty = false;
-        this.dtmfDirty = false; // the DTMF timing (written on its own: not in the settings)
-        this.extraDirty = false; // OpenDMR's extra options block (written on its own)
+        this.changed = new Set(); // the ids of the items set here: a write sends these only (applyChanges())
         this.languageDirty = false;
         this.fromFile = false; // of an opened file: a write asks whether they go to the radio
         const item = BY_ID.get('language');
@@ -1275,7 +1273,7 @@ class RadioSettings {
             const v = String(value);
             this.language = v;
             this.languageDirty = true;
-            this.dirty = true;
+            this.changed.add(id);
             // bit 19 follows Chinese for backwards compatibility (src/services/language.c:81)
             const item = BY_ID.get(id);
             const [shift, mask] = item.b;
@@ -1300,6 +1298,7 @@ class RadioSettings {
             v += 0x100;
         }
         this.setField(item, v);
+        this.changed.add(id);
         // the minimum brightness stays below both others (menus.c)
         if (['brightDay', 'brightNight'].includes(id)) {
             const lowest = Math.min(this.get('brightDay'), this.get('brightNight'));
@@ -1307,19 +1306,32 @@ class RadioSettings {
                 this.setField(BY_ID.get('brightOff'), Math.max(0, lowest - 1));
             }
         }
-        if (item.at === EXTRA_OPTIONS) {
-            this.extraDirty = true;
-            return;
-        }
         if (item.at === DTMF_DURATIONS) {
             // all five as shown (a value out of range is written as the firmware takes it)
             for (const other of GROUPS.find((g) => g.key === 'dtmf').items) {
                 this.setField(other, this.get(other.id));
             }
-            this.dtmfDirty = true;
-            return;
         }
-        this.dirty = true;
+    }
+
+    // The items changed here into img, the radio's image: the rest of its settings stays the radio's own, also what this
+    // editor doesn't show and what is of that radio alone (its battery calibration). A block the radio doesn't have yet goes as a whole
+    applyChanges(img) {
+        const radio = new RadioSettings(img);
+        const settings = {valid: this.valid, onRadio: radio.valid, at: SETTINGS, size: SETTINGS_SIZE};
+        const extra = {valid: this.extraValid, onRadio: radio.extraValid, at: EXTRA_OPTIONS, size: EXTRA_OPTIONS_SIZE};
+        for (const id of this.changed) {
+            const at = BY_ID.get(id).at ?? SETTINGS;
+            const block = (at === SETTINGS) ? settings : (at === EXTRA_OPTIONS) ? extra : null; // null: the DTMF timing
+            if (block && !block.valid) {
+                continue;
+            }
+            if (block && !block.onRadio) {
+                img.set(this.img.subarray(block.at, block.at + block.size), block.at);
+                continue;
+            }
+            radio.set(id, this.get(id));
+        }
     }
 
     applies(item) {
@@ -2892,6 +2904,25 @@ function writeAprsConfig(c) {
     return r;
 }
 
+// The values of a mode in the bytes the modes share: 42 (a tag) and 44
+function modeCodes(raw, mode) {
+    return {
+        colourCode: (mode === 'P25' || mode === 'NXDN' || mode === 'M17' || mode === 'YSF' || mode === 'D-STAR' ||
+            mode === 'TETRA') ? 1 :
+            (raw[44] & 0x0F),
+        ran: (raw[44] <= NXDN_RAN_MAX) ? raw[44] : NXDN_RAN_DEFAULT,
+        can: (raw[44] <= M17_CAN_MAX) ? raw[44] : 0,
+        dgid: (raw[42] === YSF_DGID_TAG && raw[44] <= YSF_DGID_MAX) ? raw[44] : 0,
+        dstarRepeater: raw[42] === DSTAR_TAG && (raw[44] & 1) !== 0, // via a repeater or hotspot
+        dstarRepeaterNumber: raw[42] === DSTAR_TAG ? ((raw[44] >> 1) & 0x3F) : 0, // 0 the settings', else of the list
+        nac: ((raw[42] & 0xF0) === 0xA0) ? (((raw[42] & 0x0F) << 8) | raw[44]) : P25_NAC_DEFAULT,
+    };
+}
+
+// Which of them a mode has (another mode: the colour code)
+const MODE_CODES = {'P25': ['nac'], 'NXDN': ['ran'], 'M17': ['can'], 'YSF': ['dgid'],
+    'D-STAR': ['dstarRepeater', 'dstarRepeaterNumber']};
+
 class Codeplug {
     constructor(img) {
         this.img = img ?? Codeplug.blankImage();
@@ -3093,15 +3124,7 @@ class Codeplug {
             txTone: toneFromCodeplug(u16(raw, 34)),
             power: raw[25],          // 0: the radio's setting, 1 - 10: POWER_LEVELS[power - 1]
             tot: raw[27] * 15,       // s, 0: off
-            colourCode: (mode === 'P25' || mode === 'NXDN' || mode === 'M17' || mode === 'YSF' || mode === 'D-STAR' ||
-                mode === 'TETRA') ? 1 :
-                (raw[44] & 0x0F),
-            ran: (raw[44] <= NXDN_RAN_MAX) ? raw[44] : NXDN_RAN_DEFAULT,
-            can: (raw[44] <= M17_CAN_MAX) ? raw[44] : 0,
-            dgid: (raw[42] === YSF_DGID_TAG && raw[44] <= YSF_DGID_MAX) ? raw[44] : 0,
-            dstarRepeater: raw[42] === DSTAR_TAG && (raw[44] & 1) !== 0, // via a repeater or hotspot
-            dstarRepeaterNumber: raw[42] === DSTAR_TAG ? ((raw[44] >> 1) & 0x3F) : 0, // 0 the settings', else of the list
-            nac: ((raw[42] & 0xF0) === 0xA0) ? (((raw[42] & 0x0F) << 8) | raw[44]) : P25_NAC_DEFAULT,
+            ...modeCodes(raw, mode),
             timeslot: (raw[49] & FLAG2_TS2) ? 2 : 1,
             contact: u16(raw, 46),   // contact index, 0: none
             rxGroup: raw[43],        // RX group list number, 0: none
@@ -3143,27 +3166,32 @@ class Codeplug {
         setU16(raw, 34, toneToCodeplug(ch.txTone));
         raw[25] = ch.power;
         raw[27] = Math.min(255, Math.round(ch.tot / 15));
-        if (ch.mode === 'P25') {
-            raw[44] = ch.nac & 0xFF;
-            raw[42] = 0xA0 | ((ch.nac >> 8) & 0x0F);
-        } else if (ch.mode === 'NXDN') {
-            raw[44] = Math.min(Math.max(ch.ran, 0), NXDN_RAN_MAX);
-        } else if (ch.mode === 'M17') {
-            raw[44] = Math.min(Math.max(ch.can ?? 0, 0), M17_CAN_MAX);
-        } else if (ch.mode === 'YSF') {
-            raw[44] = (ch.dgid >= 0 && ch.dgid <= YSF_DGID_MAX) ? ch.dgid : 0; // as codeplug_set_ysf_dgid()
-            raw[42] = YSF_DGID_TAG;
-        } else if (ch.mode === 'D-STAR') {
-            const number = Math.min(Math.max(ch.dstarRepeaterNumber || 0, 0), DL.REPEATERS_MAX);
-            raw[44] = (number << 1) | (ch.dstarRepeater ? 1 : 0); // as codeplug_set_dstar_via_repeater()
-            raw[42] = DSTAR_TAG;
-        } else {
-            raw[44] = ch.colourCode & 0x0F;
+        // the bytes the modes share: left as they are unless this mode's value was changed. A VFO keeps another mode's
+        // there when its mode changes, as the firmware does (a DMR VFO's 0x93: colour code 3 and the NAC 0x293)
+        const had = modeCodes(raw, ch.mode);
+        if ((MODE_CODES[ch.mode] ?? ['colourCode']).some((k) => (ch[k] ?? had[k]) !== had[k])) {
+            if (ch.mode === 'P25') {
+                raw[44] = ch.nac & 0xFF;
+                raw[42] = 0xA0 | ((ch.nac >> 8) & 0x0F);
+            } else if (ch.mode === 'NXDN') {
+                raw[44] = Math.min(Math.max(ch.ran, 0), NXDN_RAN_MAX);
+            } else if (ch.mode === 'M17') {
+                raw[44] = Math.min(Math.max(ch.can ?? 0, 0), M17_CAN_MAX);
+            } else if (ch.mode === 'YSF') {
+                raw[44] = (ch.dgid >= 0 && ch.dgid <= YSF_DGID_MAX) ? ch.dgid : 0; // as codeplug_set_ysf_dgid()
+                raw[42] = YSF_DGID_TAG;
+            } else if (ch.mode === 'D-STAR') {
+                const number = Math.min(Math.max(ch.dstarRepeaterNumber || 0, 0), DL.REPEATERS_MAX);
+                raw[44] = (number << 1) | (ch.dstarRepeater ? 1 : 0); // as codeplug_set_dstar_via_repeater()
+                raw[42] = DSTAR_TAG;
+            } else {
+                raw[44] = ch.colourCode & 0x0F;
+            }
         }
         raw[49] = (raw[49] & ~FLAG2_TS2) | ((ch.timeslot === 2) ? FLAG2_TS2 : 0);
         raw[50] = (raw[50] & ~(FLAG3_P25_TRUNK | FLAG3_NXDN96 | FLAG3_YSF_VW)) |
-            ((ch.mode === 'P25' && ch.p25Trunk) ? FLAG3_P25_TRUNK : 0) | ((ch.mode === 'NXDN' && ch.nxdn96) ? FLAG3_NXDN96 : 0) |
-            ((ch.mode === 'YSF' && ch.ysfVw) ? FLAG3_YSF_VW : 0);
+            (ch.p25Trunk ? FLAG3_P25_TRUNK : 0) | (ch.nxdn96 ? FLAG3_NXDN96 : 0) |
+            (ch.ysfVw ? FLAG3_YSF_VW : 0); // each read in its own mode only, kept in the others as the firmware does
         setU16(raw, 46, ch.contact);
         raw[43] = ch.rxGroup;
         raw[45] = ch.aprs;
@@ -3949,7 +3977,7 @@ const LANG = {
         dstarModule: 'Module',
         dstarMessage: 'Message (20 characters)',
         tonesTitle: 'Tones',
-        tonesIntro: 'Your own beeps: notes as Hz/ms separated by commas (0 Hz is a pause), up to 16 notes, 100-3500 Hz, 10-5000 ms. Empty: the built-in tone of the radio. The talk permit tone plays when PTT is pressed in a digital mode (DMR, P25, NXDN, YSF, D-STAR, M17), before the radio transmits; empty: none (DMR keeps its start beep option). The boot tone plays with the boot screen option on.',
+        tonesIntro: 'Your own beeps: notes as Hz/ms separated by commas (0 Hz is a pause), up to 16 notes, 100-3500 Hz, 10-5000 ms. Empty: the built-in tone of the radio. The talk permit tone plays when PTT is pressed in a digital mode (DMR, P25, NXDN, YSF, D-STAR, M17), before the radio transmits; empty: none (DMR keeps its start beep option). On FM it plays with FM Tx tones > Local start on Custom in the radio. The boot tone plays with the boot screen option on.',
         toneBoot: 'Boot tone',
         toneTalkPermit: 'Talk permit tone',
         toneLowBattery: 'Low battery tone',
@@ -5757,7 +5785,7 @@ const LANG = {
         dstarModule: '模块',
         dstarMessage: '短消息（20 字符）',
         tonesTitle: '提示音',
-        tonesIntro: '自定义提示音：每个音符写成 频率Hz/时长ms，用逗号分开（0 Hz 是停顿），最多 16 个音符，100-3500 Hz，10-5000 ms。留空：用电台内置的提示音。讲话许可音在数字模式（DMR、P25、NXDN、YSF、D-STAR、M17）按下 PTT、开始发射前响；留空就不响（DMR 仍按它的发射开始提示音选项）。开机音要打开开机画面选项才响。',
+        tonesIntro: '自定义提示音：每个音符写成 频率Hz/时长ms，用逗号分开（0 Hz 是停顿），最多 16 个音符，100-3500 Hz，10-5000 ms。留空：用电台内置的提示音。讲话许可音在数字模式（DMR、P25、NXDN、YSF、D-STAR、M17）按下 PTT、开始发射前响；留空就不响（DMR 仍按它的发射开始提示音选项）。FM 要在电台的「FM发射音 → 本机开始音」里选「自定义」才响。开机音要打开开机画面选项才响。',
         toneBoot: '开机音',
         toneTalkPermit: '讲话许可音',
         toneLowBattery: '低电量提示音',
@@ -7604,6 +7632,20 @@ class RadioLink {
                     throw e;
                 }
             }
+        }
+    }
+
+    // A line of the radio's command line (OpenDMR docs/cli.md, firmware of 2026-12-04 and later) that answers "ok"
+    async textCommand(line) {
+        const text = new TextEncoder().encode(line);
+        await this.send([0x44, 0x74, text.length >> 8, text.length & 0xFF, ...text]);
+        const head = await this.receive(4);
+        if (head[0] !== 0x44 || head[1] !== 0x74) {
+            throw new Error('bad reply');
+        }
+        const reply = new TextDecoder().decode(await this.receive((head[2] << 8) | head[3], false)).trim();
+        if (reply !== 'ok') {
+            throw new Error(`${line.split(' ').slice(0, 2).join(' ')}: ${reply}`);
         }
     }
 
@@ -11074,6 +11116,7 @@ function setConnected(on) {
 const NOT_DATA = new Set(['img', 'settings', 'customRanges', 'pendingBlocks', 'smsDeletes', 'raw', 'row', 'catalog']);
 const SETTINGS_RANGES = [[SETTINGS, SETTINGS_SIZE], [EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE],
     [L.DTMF_DURATIONS, DTMF_DURATIONS_SIZE]];
+const SETTINGS_END = Math.max(...SETTINGS_RANGES.map(([a, n]) => a + n));
 const hex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
 
 function dataPart(cp) {
@@ -11104,19 +11147,19 @@ function snapshot(cp) {
 // The settings as a write leaves them on the radio (radio.js writeRadio()): the editor's where changed here, else the
 // radio's own as last read or written
 function radioSettingsPart(cp) {
-    const s = cp.settings;
-    const sent = [s.dirty && s.valid, s.extraDirty && s.extraValid, s.dtmfDirty]; // as SETTINGS_RANGES
-    const radio = app.radioImage ?? cp.img;
-    return SETTINGS_RANGES.map(([a, n], i) => hex((sent[i] ? cp.img : radio).subarray(a, a + n))).join(' ');
+    const radio = (app.radioImage ?? cp.img).slice(0, SETTINGS_END);
+    cp.settings.applyChanges(radio);
+    return settingsPart(radio);
 }
 
-// The same as RadioSettings, null when not known: a file opened, the radio not read yet
-function radioSettings() {
+// The same for one setting, null when not known: a file opened, the radio not read yet
+function radioSetting(id) {
     const s = app.codeplug.settings;
-    if (s.dirty && s.valid) {
-        return s;
+    if (s.valid && s.changed.has(id)) {
+        return s.get(id);
     }
-    return app.radioImage ? new RadioSettings(app.radioImage) : null;
+    const radio = app.radioImage ? new RadioSettings(app.radioImage) : null;
+    return radio?.valid ? radio.get(id) : null;
 }
 
 // The records as last put in the image (storeCodeplug(): Save file, Export CSV, Write radio): what a write sends
@@ -11188,7 +11231,7 @@ function watchUnsaved() {
     new MutationObserver(later).observe($('content'), {childList: true, subtree: true});
 }
 
-return {app, fileStem, setHooks, render, counts, firmwareRelease, buildTime, showRadio, online, linkFree, beginTransfer, endTransfer, setConnected, dataPart, recordsPart, settingsPart, snapshot, radioSettings, noteStored, lastStored, markKept, unsaved, showUnsaved, checkUnsaved, watchUnsaved};
+return {app, fileStem, setHooks, render, counts, firmwareRelease, buildTime, showRadio, online, linkFree, beginTransfer, endTransfer, setConnected, dataPart, recordsPart, settingsPart, snapshot, radioSetting, noteStored, lastStored, markKept, unsaved, showUnsaved, checkUnsaved, watchUnsaved};
 })();
 
 // ---- js/ui/pages/languages.js ----
@@ -12185,7 +12228,7 @@ const __ui_radio = (() => {
 const {Codeplug, CustomDataDamaged} = __codeplug_codeplug;
 const L = __codeplug_layout;
 const ODDB = __codeplug_oddb;
-const {DTMF_DURATIONS_SIZE, EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE, RadioSettings, SETTINGS, SETTINGS_SIZE} = __codeplug_settings;
+const {EXTRA_OPTIONS, EXTRA_OPTIONS_SIZE, RadioSettings} = __codeplug_settings;
 const SMS = __codeplug_sms;
 const {validateCodeplug, validationLines} = __codeplug_validate;
 const {localText, t} = __i18n;
@@ -12445,20 +12488,12 @@ async function writeRadio() {
         const onRadio = await radioNow();
         const target = Uint8Array.from(onRadio);
         const ranges = L.ownedRanges(app.codeplug.channelsPerZone);
-        if (app.codeplug.settings.dirty && app.codeplug.settings.valid) { // the radio's settings only when changed here
-            ranges.push([SETTINGS, SETTINGS + SETTINGS_SIZE]);
-        }
-        if (app.codeplug.settings.dtmfDirty) { // the DTMF timing: else as the radio has it
-            ranges.push([L.DTMF_DURATIONS, L.DTMF_DURATIONS + DTMF_DURATIONS_SIZE]);
-        }
-        if (app.codeplug.settings.extraDirty && app.codeplug.settings.extraValid) { // OpenDMR's extra options
-            ranges.push([EXTRA_OPTIONS, EXTRA_OPTIONS + EXTRA_OPTIONS_SIZE]);
-        }
         const cp = app.codeplug;
         ranges.push(...cp.customRanges); // the quick texts, the APRS configurations, when changed
         for (const [a, b] of ranges) {
             target.set(cp.img.subarray(a, b), a);
         }
+        cp.settings.applyChanges(target); // the radio's settings: the ones changed here only
         if (!await askFileSettings(cp, target)) {
             await app.link.closeScreen();
             status('');
@@ -12495,6 +12530,12 @@ async function writeRadio() {
                 target[m.at] = 0;
             }
         }
+        // OpenDMR's extra options: the radio keeps its own in a sector written (extra_options_keep_block()), so the
+        // sector goes with those and the options by a command after it
+        const optionsAt = [EXTRA_OPTIONS, EXTRA_OPTIONS + EXTRA_OPTIONS_SIZE];
+        const options = target.slice(...optionsAt);
+        const optionsChanged = options.some((v, i) => v !== onRadio[EXTRA_OPTIONS + i]);
+        target.set(onRadio.subarray(...optionsAt), EXTRA_OPTIONS);
         const sectors = [];
         for (const r of L.REGIONS) {
             for (let s = r.start / L.SECTOR; s < r.end / L.SECTOR; s++) {
@@ -12509,7 +12550,7 @@ async function writeRadio() {
         const custom = (s) => (s * L.SECTOR >= L.CUSTOM_DATA) && (s * L.SECTOR < L.CUSTOM_DATA_END);
         sectors.sort((a, b) => ((custom(a) && custom(b)) ? b - a : a - b));
         app.radioImage = onRadio;
-        if (sectors.length === 0) {
+        if (sectors.length === 0 && !optionsChanged) {
             sent();
             markKept('radio', sending);
             await app.link.speedDown();
@@ -12529,6 +12570,9 @@ async function writeRadio() {
             }
             progress(i + 1, sectors.length);
         }
+        if (optionsChanged) {
+            await writeOptions(target, options);
+        }
         writing = false;
         app.radioImage = target; // what the radio has now
         sent();
@@ -12547,6 +12591,17 @@ async function writeRadio() {
     } finally {
         progress(0, 0);
         endTransfer();
+    }
+}
+
+// The extra options into the radio's flash and into target, its image; read back with the sector's CRC
+async function writeOptions(target, options) {
+    const hex = Array.from(options, (v) => v.toString(16).padStart(2, '0')).join('');
+    await app.link.textCommand(`flash write 0x${EXTRA_OPTIONS.toString(16)} ${hex}`);
+    target.set(options, EXTRA_OPTIONS);
+    const a = EXTRA_OPTIONS - (EXTRA_OPTIONS % L.SECTOR);
+    if (app.link.crcs && (await app.link.sectorCrc(a)) !== ODDB.crc32(target.subarray(a, a + L.SECTOR))) {
+        throw new Error('options read back different');
     }
 }
 
@@ -12901,7 +12956,7 @@ const {t} = __i18n;
 const {button, check, el, field, iconButton, intRange, mhz, nameInput, pageHead, parseMhz, searchBox, select, valueInput} = __ui_dom;
 const {parseDegrees, showDegrees} = __ui_pages_aprs;
 const DL = __codeplug_dstar_lists;
-const {app, counts, radioSettings} = __ui_state;
+const {app, counts, radioSetting} = __ui_state;
 // A D-STAR channel's repeater (OpenDMR #592): the D-STAR settings' (General), or a place of the D-STAR repeaters list
 function dstarRepeaterOptions() {
     const d = app.codeplug.dstar;
@@ -12924,8 +12979,8 @@ function rxGroupName(number) {
 // The default power (Radio settings) the radio has after a write, null when not known: the editor's settings are only
 // written when changed here, those of an opened file are not (OpenDMR #804)
 function defaultPower() {
-    const s = radioSettings();
-    return s?.valid ? Math.min(s.get('txPower'), POWER_LEVELS.length - 1) + 1 : null;
+    const level = radioSetting('txPower');
+    return level === null ? null : Math.min(level, POWER_LEVELS.length - 1) + 1;
 }
 
 // The power of a channel or VFO: its own. 0 (written so before) follows the default power; a VFO shows it as its own,
